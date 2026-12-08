@@ -1,3 +1,4 @@
+import base64
 from datetime import date
 from pathlib import Path
 
@@ -16,6 +17,37 @@ RED_CMAP = LinearSegmentedColormap.from_list(
 def format_date_header(column: str) -> str:
     parsed_date = date.fromisoformat(column)
     return f"{parsed_date.strftime('%b')} {parsed_date.day}, {parsed_date.strftime('%A')}"
+
+
+def make_trend_svg(values: list[float], y_max: float) -> str:
+    width, height = 140, 34
+    left, right, top, bottom = 5, 135, 4, 29
+    mean = sum(values) / len(values) if values else 0
+    scale_max = max(y_max, 1)
+
+    def y_position(value: float) -> float:
+        return bottom - (float(value) / scale_max) * (bottom - top)
+
+    if len(values) == 1:
+        x_positions = [(left + right) / 2]
+    else:
+        x_positions = [left + i * (right - left) / (len(values) - 1) for i in range(len(values))]
+    points = " ".join(
+        f"{x:.1f},{y_position(value):.1f}" for x, value in zip(x_positions, values)
+    )
+    mean_y = y_position(mean)
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}">'
+        f'<title>Mean attendance: {mean:.1f}</title>'
+        f'<polyline points="{points}" fill="none" stroke="#C62828" '
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+        f'<line x1="{left}" y1="{mean_y:.1f}" x2="{right}" y2="{mean_y:.1f}" '
+        'stroke="#555555" stroke-width="1.5" stroke-dasharray="3 3"/>'
+        "</svg>"
+    )
+    encoded = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+    return f"data:image/svg+xml;base64,{encoded}"
 
 
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
@@ -86,15 +118,18 @@ with attendance_tab:
                     display_metrics[display_date_columns].mean(axis=1).round(1),
                 )
                 trend_column = "Trend"
-                display_metrics.insert(
-                    2,
-                    trend_column,
-                    display_metrics[display_date_columns].values.tolist(),
-                )
-                st.caption(f"{len(display_metrics)} hubs")
                 y_max = max(
                     float(display_metrics[display_date_columns].to_numpy().max()), 1.0
                 )
+                display_metrics.insert(
+                    2,
+                    trend_column,
+                    [
+                        make_trend_svg(values, y_max)
+                        for values in display_metrics[display_date_columns].values.tolist()
+                    ],
+                )
+                st.caption(f"{len(display_metrics)} hubs")
                 styled_metrics = (
                     display_metrics.style.background_gradient(
                         cmap=RED_CMAP, axis=1, subset=display_date_columns
@@ -105,13 +140,10 @@ with attendance_tab:
                     hide_index=True,
                     use_container_width=True,
                     column_config={
-                        trend_column: st.column_config.LineChartColumn(
+                        trend_column: st.column_config.ImageColumn(
                             "Trend",
-                            width="small",
-                            help="Attendance from oldest date to most recent date.",
-                            y_min=0,
-                            y_max=y_max,
-                            color="#C62828",
+                            width=160,
+                            help="Red line shows daily counts; dotted line shows the 7-day mean.",
                         )
                     },
                 )
