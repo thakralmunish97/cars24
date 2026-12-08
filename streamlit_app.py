@@ -30,9 +30,9 @@ with hub_tab:
                 st.dataframe(hubs, hide_index=True, use_container_width=True)
 
 with attendance_tab:
-    st.subheader("Car cleaner attendance · last 7 days")
+    st.subheader("Number of Car Cleaners")
     st.caption(
-        "Counts are distinct car cleaners with a present attendance record, grouped by "
+        "Last 7 days · distinct car cleaners with a present attendance record, grouped by "
         "India calendar date of clock-in."
     )
     if not ATTENDANCE_CSV_PATH.exists():
@@ -51,6 +51,10 @@ with attendance_tab:
                     f"{', '.join(sorted(missing_columns))}"
                 )
             else:
-                st.caption(f"{len(metrics)} hubs · metric: {metrics['metric'].iloc[0] if not metrics.empty else '—'}")
-                st.dataframe(metrics, hide_index=True, use_container_width=True)
+                display_columns = [
+                    column for column in metrics.columns if column != "metric"
+                ]
+                display_metrics = metrics[display_columns]
+                st.caption(f"{len(display_metrics)} hubs")
+                st.dataframe(display_metrics, hide_index=True, use_container_width=True)
 
