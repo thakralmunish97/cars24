@@ -9,6 +9,7 @@ from matplotlib.colors import LinearSegmentedColormap
 
 CSV_PATH = Path(__file__).with_name("GSHubs.csv")
 ATTENDANCE_CSV_PATH = Path(__file__).with_name("AttendanceMetrics.csv")
+ACCENT_BLUE = "#1976D2"
 RED_CMAP = LinearSegmentedColormap.from_list(
     "attendance_reds", ["#C62828", "#FDE0DD"]
 )
@@ -40,7 +41,7 @@ def make_comparison_svg(values: list[float], y_max: float) -> str:
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}">'
         f'<title>Mean attendance: {mean:.1f}</title>'
-        f'<polyline points="{points}" fill="none" stroke="#C62828" '
+        f'<polyline points="{points}" fill="none" stroke="{ACCENT_BLUE}" '
         'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
         f'<line x1="{left}" y1="{mean_y:.1f}" x2="{right}" y2="{mean_y:.1f}" '
         'stroke="#555555" stroke-width="1.5" stroke-dasharray="3 3"/>'
@@ -71,18 +72,42 @@ with hub_tab:
             else:
                 hubs["City"] = hubs["City"].fillna("").astype(str).str.strip()
                 city_options = sorted(city for city in hubs["City"].unique() if city)
+                st.html(
+                    """
+                    <style>
+                    .st-key-city_filter label p {
+                        color: #1565C0 !important;
+                    }
+                    .st-key-city_filter [data-baseweb="select"] > div {
+                        border-color: #1976D2 !important;
+                    }
+                    .st-key-city_filter [data-baseweb="select"]:focus-within > div {
+                        border-color: #1976D2 !important;
+                        box-shadow: 0 0 0 1px #1976D2 !important;
+                    }
+                    .st-key-city_filter [data-baseweb="tag"] {
+                        background-color: #1976D2 !important;
+                    }
+                    .st-key-city_filter [data-baseweb="tag"] * {
+                        color: #FFFFFF !important;
+                    }
+                    </style>
+                    """
+                )
                 selected_cities = st.multiselect(
                     "City",
                     options=city_options,
                     default=[],
                     placeholder="All cities",
                     help="Select one or more cities to filter the hubs. Clear the selection to show all hubs.",
+                    key="city_filter",
                 )
                 visible_hubs = (
                     hubs
                     if not selected_cities
                     else hubs[hubs["City"].isin(selected_cities)]
                 )
+                visible_hubs = visible_hubs[["City", "Hub Name", "Store ID"]]
                 st.caption(f"{len(visible_hubs)} of {len(hubs)} GS hubs")
                 st.dataframe(visible_hubs, hide_index=True, use_container_width=True)
 
@@ -164,7 +189,7 @@ with attendance_tab:
                             help="Daily attendance from oldest date to newest date.",
                             y_min=0,
                             y_max=y_max,
-                            color="#C62828",
+                            color=ACCENT_BLUE,
                         ),
                         comparison_column: st.column_config.ImageColumn(
                             "Comparison with Average",
