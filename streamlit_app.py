@@ -51,6 +51,95 @@ def make_comparison_svg(values: list[float], y_max: float) -> str:
     return f"data:image/svg+xml;base64,{encoded}"
 
 
+def render_attendance_metrics(
+    metrics: pd.DataFrame, city_by_hub: dict[str, str]
+) -> None:
+    required_columns = {"Hub Name", "metric"}
+    missing_columns = required_columns.difference(metrics.columns)
+    if missing_columns:
+        st.error(
+            "AttendanceMetrics.csv is missing columns: "
+            f"{', '.join(sorted(missing_columns))}"
+        )
+        return
+
+    metrics = metrics.copy()
+    metrics.insert(
+        1,
+        "City",
+        metrics["Hub Name"].map(city_by_hub).fillna("").astype(str).str.strip(),
+    )
+    city_options = sorted(city for city in metrics["City"].unique() if city)
+    selected_cities = st.multiselect(
+        "City",
+        options=city_options,
+        default=[],
+        placeholder="All cities",
+        help="Select one or more cities to filter the hubs. Clear the selection to show all hubs.",
+        key="l7d_city_filter",
+    )
+    if selected_cities:
+        metrics = metrics[metrics["City"].isin(selected_cities)]
+    if metrics.empty:
+        st.info("No hub metrics match the selected cities.")
+        return
+
+    date_columns = [
+        column for column in metrics.columns if column not in {"Hub Name", "City", "metric"}
+    ]
+    date_labels = {column: format_date_header(column) for column in date_columns}
+    display_date_columns = [date_labels[column] for column in date_columns]
+    display_metrics = metrics[["City", "Hub Name", *date_columns]].copy().rename(
+        columns=date_labels
+    )
+    display_metrics[display_date_columns] = display_metrics[
+        display_date_columns
+    ].apply(pd.to_numeric, errors="coerce").fillna(0)
+    average_column = "L7D Average"
+    display_metrics.insert(
+        2,
+        average_column,
+        display_metrics[display_date_columns].mean(axis=1).round(1),
+    )
+    trend_column = "Trend"
+    y_max = max(
+        float(display_metrics[display_date_columns].to_numpy().max()), 1.0
+    )
+    trend_values = display_metrics[display_date_columns].values.tolist()
+    display_metrics.insert(3, trend_column, trend_values)
+    comparison_column = "Comparison with Average"
+    display_metrics.insert(
+        4,
+        comparison_column,
+        [make_comparison_svg(values, y_max) for values in trend_values],
+    )
+
+    st.caption(f"{len(display_metrics)} of {len(city_by_hub)} hubs")
+    styled_metrics = display_metrics.style.background_gradient(
+        cmap=RED_CMAP, axis=1, subset=display_date_columns
+    ).format({average_column: "{:.1f}"})
+    st.dataframe(
+        styled_metrics,
+        hide_index=True,
+        use_container_width=True,
+        column_config={
+            trend_column: st.column_config.LineChartColumn(
+                "Trend",
+                width="small",
+                help="Daily attendance from oldest date to newest date.",
+                y_min=0,
+                y_max=y_max,
+                color=ACCENT_BLUE,
+            ),
+            comparison_column: st.column_config.ImageColumn(
+                "Comparison with Average",
+                width=160,
+                help="Blue line shows daily counts; dotted line shows the 7-day mean.",
+            ),
+        },
+    )
+
+
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
 st.title("Cars24 Dashboard")
 
@@ -75,20 +164,25 @@ with hub_tab:
                 st.html(
                     """
                     <style>
-                    .st-key-city_filter label p {
+                    .st-key-city_filter label p,
+                    .st-key-l7d_city_filter label p {
                         color: #1565C0 !important;
                     }
-                    .st-key-city_filter [data-baseweb="select"] > div {
+                    .st-key-city_filter [data-baseweb="select"] > div,
+                    .st-key-l7d_city_filter [data-baseweb="select"] > div {
                         border-color: #1976D2 !important;
                     }
-                    .st-key-city_filter [data-baseweb="select"]:focus-within > div {
+                    .st-key-city_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-l7d_city_filter [data-baseweb="select"]:focus-within > div {
                         border-color: #1976D2 !important;
                         box-shadow: 0 0 0 1px #1976D2 !important;
                     }
-                    .st-key-city_filter [data-baseweb="tag"] {
+                    .st-key-city_filter [data-baseweb="tag"],
+                    .st-key-l7d_city_filter [data-baseweb="tag"] {
                         background-color: #1976D2 !important;
                     }
-                    .st-key-city_filter [data-baseweb="tag"] * {
+                    .st-key-city_filter [data-baseweb="tag"] *,
+                    .st-key-l7d_city_filter [data-baseweb="tag"] * {
                         color: #FFFFFF !important;
                     }
                     </style>
@@ -122,80 +216,11 @@ with attendance_tab:
     else:
         try:
             metrics = pd.read_csv(ATTENDANCE_CSV_PATH)
+            city_hubs = pd.read_csv(CSV_PATH, usecols=["Hub Name", "City"])
         except Exception as exc:
-            st.error(f"Could not read AttendanceMetrics.csv: {exc}")
+            st.error(f"Could not load attendance metrics or hub cities: {exc}")
         else:
-            required_columns = {"Hub Name", "metric"}
-            missing_columns = required_columns.difference(metrics.columns)
-            if missing_columns:
-                st.error(
-                    "AttendanceMetrics.csv is missing columns: "
-                    f"{', '.join(sorted(missing_columns))}"
-                )
-            else:
-                date_columns = [
-                    column
-                    for column in metrics.columns
-                    if column not in {"Hub Name", "metric"}
-                ]
-                date_labels = {
-                    column: format_date_header(column) for column in date_columns
-                }
-                display_date_columns = [date_labels[column] for column in date_columns]
-                display_metrics = metrics[["Hub Name", *date_columns]].copy().rename(
-                    columns=date_labels
-                )
-                display_metrics[display_date_columns] = display_metrics[
-                    display_date_columns
-                ].apply(
-                    pd.to_numeric, errors="coerce"
-                ).fillna(0)
-                average_column = "L7D Average"
-                display_metrics.insert(
-                    1,
-                    average_column,
-                    display_metrics[display_date_columns].mean(axis=1).round(1),
-                )
-                trend_column = "Trend"
-                y_max = max(
-                    float(display_metrics[display_date_columns].to_numpy().max()), 1.0
-                )
-                trend_values = display_metrics[display_date_columns].values.tolist()
-                display_metrics.insert(
-                    2,
-                    trend_column,
-                    trend_values,
-                )
-                comparison_column = "Comparison with Average"
-                display_metrics.insert(
-                    3,
-                    comparison_column,
-                    [make_comparison_svg(values, y_max) for values in trend_values],
-                )
-                st.caption(f"{len(display_metrics)} hubs")
-                styled_metrics = (
-                    display_metrics.style.background_gradient(
-                        cmap=RED_CMAP, axis=1, subset=display_date_columns
-                    ).format({average_column: "{:.1f}"})
-                )
-                st.dataframe(
-                    styled_metrics,
-                    hide_index=True,
-                    use_container_width=True,
-                    column_config={
-                        trend_column: st.column_config.LineChartColumn(
-                            "Trend",
-                            width="small",
-                            help="Daily attendance from oldest date to newest date.",
-                            y_min=0,
-                            y_max=y_max,
-                            color=ACCENT_BLUE,
-                        ),
-                        comparison_column: st.column_config.ImageColumn(
-                            "Comparison with Average",
-                            width=160,
-                            help="Red line shows daily counts; dotted line shows the 7-day mean.",
-                        )
-                    },
-                )
+            city_hubs["City"] = city_hubs["City"].fillna("").astype(str).str.strip()
+            city_by_hub = dict(zip(city_hubs["Hub Name"], city_hubs["City"]))
+            render_attendance_metrics(metrics, city_by_hub)
 
