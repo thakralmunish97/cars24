@@ -2,3 +2,4 @@ python-dotenv
 requests
 streamlit
 pandas
+matplotlib
