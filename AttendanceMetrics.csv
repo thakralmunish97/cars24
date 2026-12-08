@@ -1,58 +1,58 @@
-﻿Hub Name,metric,2026-12-03,2026-12-04,2026-12-05,2026-12-06,2026-12-07,2026-12-08,2026-12-09
-"Cars24 Hub, Akshar Party, Rajkot",NUMBER_ OF_CAR_CLEANERS,3,2,3,3,3,2,0
-"Cars24 Hub, Amanora Mall, Pune",NUMBER_ OF_CAR_CLEANERS,8,7,9,9,8,8,0
-"Cars24 Hub, Ambegaon Budruk-Narhe, Pune",NUMBER_ OF_CAR_CLEANERS,2,4,4,2,2,2,0
-"Cars24 Hub, Astra Tower, Kolkata",NUMBER_ OF_CAR_CLEANERS,6,4,6,5,6,6,0
-"Cars24 Hub, Atal Path, Patna",NUMBER_ OF_CAR_CLEANERS,6,6,7,7,5,6,0
-"Cars24 Hub, Avani Riverside Mall, Kolkata",NUMBER_ OF_CAR_CLEANERS,4,4,4,4,4,3,0
-"Cars24 Hub, Bariatu, Ranchi",NUMBER_ OF_CAR_CLEANERS,2,3,3,3,4,3,0
-"Cars24 Hub, Belapur, Navi Mumbai",NUMBER_ OF_CAR_CLEANERS,6,6,6,6,6,6,0
-"Cars24 Hub, Bellahalli, Jakkur Post, Bangalore",NUMBER_ OF_CAR_CLEANERS,17,17,21,18,19,21,0
+﻿Hub Name,metric,2026-12-02,2026-12-03,2026-12-04,2026-12-05,2026-12-06,2026-12-07,2026-12-08
+"Cars24 Hub, Akshar Party, Rajkot",NUMBER_ OF_CAR_CLEANERS,3,3,2,3,3,3,2
+"Cars24 Hub, Amanora Mall, Pune",NUMBER_ OF_CAR_CLEANERS,9,8,7,9,9,8,8
+"Cars24 Hub, Ambegaon Budruk-Narhe, Pune",NUMBER_ OF_CAR_CLEANERS,3,2,4,4,2,2,2
+"Cars24 Hub, Astra Tower, Kolkata",NUMBER_ OF_CAR_CLEANERS,6,6,4,6,5,6,6
+"Cars24 Hub, Atal Path, Patna",NUMBER_ OF_CAR_CLEANERS,5,6,6,7,7,5,6
+"Cars24 Hub, Avani Riverside Mall, Kolkata",NUMBER_ OF_CAR_CLEANERS,4,4,4,4,4,4,3
+"Cars24 Hub, Bariatu, Ranchi",NUMBER_ OF_CAR_CLEANERS,1,2,3,3,3,4,3
+"Cars24 Hub, Belapur, Navi Mumbai",NUMBER_ OF_CAR_CLEANERS,6,6,6,6,6,6,6
+"Cars24 Hub, Bellahalli, Jakkur Post, Bangalore",NUMBER_ OF_CAR_CLEANERS,19,17,17,21,18,19,21
 "Cars24 Hub, Bellandur, Bangalore",NUMBER_ OF_CAR_CLEANERS,0,0,0,0,0,0,0
-"Cars24 Hub, Bestech Square Mall, Chandigarh",NUMBER_ OF_CAR_CLEANERS,4,5,5,6,5,5,0
-"Cars24 Hub, Bhoruka Tech Park, Whitefield, Bangalore",NUMBER_ OF_CAR_CLEANERS,8,7,8,8,5,5,0
-"Cars24 Hub, DLF South Court, Saket, Delhi",NUMBER_ OF_CAR_CLEANERS,4,3,5,5,4,4,0
-"Cars24 Hub, Gaur City Mall, Greater Noida",NUMBER_ OF_CAR_CLEANERS,5,4,5,5,4,5,0
-"Cars24 Hub, GNB Mall, Ghaziabad",NUMBER_ OF_CAR_CLEANERS,6,6,8,8,8,8,0
-"Cars24 Hub, Goregaon, Mumbai",NUMBER_ OF_CAR_CLEANERS,6,5,5,5,6,5,0
-"Cars24 Hub, GT Road, Karnal",NUMBER_ OF_CAR_CLEANERS,2,2,2,2,3,3,0
-"Cars24 Hub, GT World Mall, Bangalore",NUMBER_ OF_CAR_CLEANERS,3,4,4,4,3,3,0
-"Cars24 Hub, GVK One Mall, Hyderabad",NUMBER_ OF_CAR_CLEANERS,2,2,3,3,3,2,0
-"Cars24 Hub, Heavy Industrial Area, Jodhpur",NUMBER_ OF_CAR_CLEANERS,2,1,2,2,1,1,0
-"Cars24 Hub, Info park road, Kakkanad, Kochi",NUMBER_ OF_CAR_CLEANERS,4,3,2,3,4,2,0
-"Cars24 Hub, JP Parking Yard,Thiruverkadu,Chennai",NUMBER_ OF_CAR_CLEANERS,8,9,5,9,7,8,0
+"Cars24 Hub, Bestech Square Mall, Chandigarh",NUMBER_ OF_CAR_CLEANERS,5,4,5,5,6,5,5
+"Cars24 Hub, Bhoruka Tech Park, Whitefield, Bangalore",NUMBER_ OF_CAR_CLEANERS,8,8,7,8,8,5,5
+"Cars24 Hub, DLF South Court, Saket, Delhi",NUMBER_ OF_CAR_CLEANERS,4,4,3,5,5,4,4
+"Cars24 Hub, Gaur City Mall, Greater Noida",NUMBER_ OF_CAR_CLEANERS,4,5,4,5,5,4,5
+"Cars24 Hub, GNB Mall, Ghaziabad",NUMBER_ OF_CAR_CLEANERS,7,6,6,8,8,8,8
+"Cars24 Hub, Goregaon, Mumbai",NUMBER_ OF_CAR_CLEANERS,6,6,5,5,5,6,5
+"Cars24 Hub, GT Road, Karnal",NUMBER_ OF_CAR_CLEANERS,3,2,2,2,2,3,3
+"Cars24 Hub, GT World Mall, Bangalore",NUMBER_ OF_CAR_CLEANERS,3,3,4,4,4,3,3
+"Cars24 Hub, GVK One Mall, Hyderabad",NUMBER_ OF_CAR_CLEANERS,2,2,2,3,3,3,2
+"Cars24 Hub, Heavy Industrial Area, Jodhpur",NUMBER_ OF_CAR_CLEANERS,1,2,1,2,2,1,1
+"Cars24 Hub, Info park road, Kakkanad, Kochi",NUMBER_ OF_CAR_CLEANERS,3,4,3,2,3,4,2
+"Cars24 Hub, JP Parking Yard,Thiruverkadu,Chennai",NUMBER_ OF_CAR_CLEANERS,8,8,9,5,9,7,8
 "Cars24 Hub, Jugiana, G.T. Road, Ludhiana",NUMBER_ OF_CAR_CLEANERS,0,0,0,0,0,0,0
-"Cars24 Hub, Kandivali, Mumbai",NUMBER_ OF_CAR_CLEANERS,4,5,5,5,4,4,0
-"Cars24 Hub, Karnavati Club, S.G. Highway, Ahmedabad",NUMBER_ OF_CAR_CLEANERS,10,15,14,12,15,13,0
-"Cars24 Hub, Kompally, Hyderabad",NUMBER_ OF_CAR_CLEANERS,20,25,24,27,27,23,0
-"Cars24 Hub, Korum Mall, Thane West, Mumbai",NUMBER_ OF_CAR_CLEANERS,4,5,5,6,6,6,0
-"Cars24 Hub, M3M Urbana, Gurugram",NUMBER_ OF_CAR_CLEANERS,15,13,11,12,11,10,0
-"Cars24 Hub, Malhar Mega Mall, Indore",NUMBER_ OF_CAR_CLEANERS,9,9,9,9,9,9,0
-"Cars24 Hub, Mansarovar, Jaipur",NUMBER_ OF_CAR_CLEANERS,7,9,9,9,9,8,0
-"Cars24 Hub, Mantra Mall, Attapur, Hyderabad",NUMBER_ OF_CAR_CLEANERS,2,3,3,4,4,4,0
-"Cars24 Hub, Mathura Road, Agra",NUMBER_ OF_CAR_CLEANERS,3,3,3,3,3,3,0
-"Cars24 Hub, Metro Kukatpally, Hyderabad",NUMBER_ OF_CAR_CLEANERS,6,5,6,7,7,6,0
-"Cars24 Hub, Metro Walk, Rohini, New Delhi",NUMBER_ OF_CAR_CLEANERS,13,12,15,13,13,12,0
-"Cars24 Hub, Narmadapuram Road, Bhopal",NUMBER_ OF_CAR_CLEANERS,4,4,5,5,4,4,0
-"Cars24 Hub, Naroda, Ahmedabad",NUMBER_ OF_CAR_CLEANERS,12,19,20,17,17,18,0
-"Cars24 hub, Near Radisson Blu, Dwarka, Delhi",NUMBER_ OF_CAR_CLEANERS,4,4,5,5,4,4,0
-"Cars24 Hub, Nexus Mall Koramangala, Bangalore",NUMBER_ OF_CAR_CLEANERS,4,4,4,5,4,4,0
-"Cars24 Hub, Nexus Vijaya Mall, Vadapalani, Chennai",NUMBER_ OF_CAR_CLEANERS,5,5,6,5,5,5,0
-"Cars24 Hub, Nexus Whitefield Mall, Bangalore",NUMBER_ OF_CAR_CLEANERS,4,4,4,5,4,4,0
-"Cars24 Hub, Nishal Arcade, Surat",NUMBER_ OF_CAR_CLEANERS,3,4,4,4,5,2,0
-"Cars24 Hub, One Awadh Center Mall, Lucknow",NUMBER_ OF_CAR_CLEANERS,12,12,14,14,11,12,0
-"Cars24 Hub, OP Road, Akshar Chowk, Vadodara",NUMBER_ OF_CAR_CLEANERS,5,4,4,5,5,4,0
-"Cars24 Hub, Piyush Mahendra Mall, Faridabad",NUMBER_ OF_CAR_CLEANERS,3,7,6,6,6,6,0
-"Cars24 Hub, Rajouri Garden, New Delhi",NUMBER_ OF_CAR_CLEANERS,4,4,4,3,3,4,0
-"Cars24 Hub, Regency Anantam, Dombivli East, Mumbai",NUMBER_ OF_CAR_CLEANERS,12,12,14,11,13,13,0
-"Cars24 Hub, Right Parking MLCP, Gandhi Nagar, Bangalore",NUMBER_ OF_CAR_CLEANERS,3,4,4,4,3,2,0
-"Cars24 Hub, Saharanpur Road, Dehradun",NUMBER_ OF_CAR_CLEANERS,1,3,3,3,3,2,0
-"Cars24 Hub, Sector 18, Gurgaon",NUMBER_ OF_CAR_CLEANERS,9,9,9,8,10,10,0
+"Cars24 Hub, Kandivali, Mumbai",NUMBER_ OF_CAR_CLEANERS,5,4,5,5,5,4,4
+"Cars24 Hub, Karnavati Club, S.G. Highway, Ahmedabad",NUMBER_ OF_CAR_CLEANERS,11,10,15,14,12,15,13
+"Cars24 Hub, Kompally, Hyderabad",NUMBER_ OF_CAR_CLEANERS,21,20,25,24,27,27,23
+"Cars24 Hub, Korum Mall, Thane West, Mumbai",NUMBER_ OF_CAR_CLEANERS,5,4,5,5,6,6,6
+"Cars24 Hub, M3M Urbana, Gurugram",NUMBER_ OF_CAR_CLEANERS,14,15,13,11,12,11,10
+"Cars24 Hub, Malhar Mega Mall, Indore",NUMBER_ OF_CAR_CLEANERS,9,9,9,9,9,9,9
+"Cars24 Hub, Mansarovar, Jaipur",NUMBER_ OF_CAR_CLEANERS,8,7,9,9,9,9,8
+"Cars24 Hub, Mantra Mall, Attapur, Hyderabad",NUMBER_ OF_CAR_CLEANERS,2,2,3,3,4,4,4
+"Cars24 Hub, Mathura Road, Agra",NUMBER_ OF_CAR_CLEANERS,4,3,3,3,3,3,3
+"Cars24 Hub, Metro Kukatpally, Hyderabad",NUMBER_ OF_CAR_CLEANERS,5,6,5,6,7,7,6
+"Cars24 Hub, Metro Walk, Rohini, New Delhi",NUMBER_ OF_CAR_CLEANERS,14,13,12,15,13,13,12
+"Cars24 Hub, Narmadapuram Road, Bhopal",NUMBER_ OF_CAR_CLEANERS,4,4,4,5,5,4,4
+"Cars24 Hub, Naroda, Ahmedabad",NUMBER_ OF_CAR_CLEANERS,17,12,19,20,17,17,18
+"Cars24 hub, Near Radisson Blu, Dwarka, Delhi",NUMBER_ OF_CAR_CLEANERS,4,4,4,5,5,4,4
+"Cars24 Hub, Nexus Mall Koramangala, Bangalore",NUMBER_ OF_CAR_CLEANERS,4,4,4,4,5,4,4
+"Cars24 Hub, Nexus Vijaya Mall, Vadapalani, Chennai",NUMBER_ OF_CAR_CLEANERS,4,5,5,6,5,5,5
+"Cars24 Hub, Nexus Whitefield Mall, Bangalore",NUMBER_ OF_CAR_CLEANERS,4,4,4,4,5,4,4
+"Cars24 Hub, Nishal Arcade, Surat",NUMBER_ OF_CAR_CLEANERS,1,3,4,4,4,5,2
+"Cars24 Hub, One Awadh Center Mall, Lucknow",NUMBER_ OF_CAR_CLEANERS,11,12,12,14,14,11,12
+"Cars24 Hub, OP Road, Akshar Chowk, Vadodara",NUMBER_ OF_CAR_CLEANERS,2,5,4,4,5,5,4
+"Cars24 Hub, Piyush Mahendra Mall, Faridabad",NUMBER_ OF_CAR_CLEANERS,4,3,7,6,6,6,6
+"Cars24 Hub, Rajouri Garden, New Delhi",NUMBER_ OF_CAR_CLEANERS,4,4,4,4,3,3,4
+"Cars24 Hub, Regency Anantam, Dombivli East, Mumbai",NUMBER_ OF_CAR_CLEANERS,10,12,12,14,11,13,13
+"Cars24 Hub, Right Parking MLCP, Gandhi Nagar, Bangalore",NUMBER_ OF_CAR_CLEANERS,3,3,4,4,4,3,2
+"Cars24 Hub, Saharanpur Road, Dehradun",NUMBER_ OF_CAR_CLEANERS,2,1,3,3,3,3,2
+"Cars24 Hub, Sector 18, Gurgaon",NUMBER_ OF_CAR_CLEANERS,10,9,9,9,8,10,10
 "Cars24 Hub, Shastri Nagar, Kanpur",NUMBER_ OF_CAR_CLEANERS,0,0,0,0,0,0,0
-"Cars24 Hub, Sholinganallur, Chennai",NUMBER_ OF_CAR_CLEANERS,5,5,6,6,5,4,0
-"Cars24 Hub, Tathawade, Pune",NUMBER_ OF_CAR_CLEANERS,15,16,15,12,9,6,0
-"Cars24 Hub, Uppal, Hyderabad",NUMBER_ OF_CAR_CLEANERS,2,6,6,6,5,5,0
-"Cars24 Hub, Vaishnavi Sapphire Centre, Yeswanthpur, Bangalore",NUMBER_ OF_CAR_CLEANERS,3,4,3,3,3,4,0
-"Cars24 Hub, Vivekananda Nagar, Coimbatore",NUMBER_ OF_CAR_CLEANERS,8,8,10,5,3,6,0
-"Cars24 Hub, Wave One Mall, Sec-18, Noida",NUMBER_ OF_CAR_CLEANERS,5,6,5,6,5,5,0
-"Cars24 Hub,Celest Mall, Visakhapatnam",NUMBER_ OF_CAR_CLEANERS,3,3,4,4,4,3,0
+"Cars24 Hub, Sholinganallur, Chennai",NUMBER_ OF_CAR_CLEANERS,5,5,5,6,6,5,4
+"Cars24 Hub, Tathawade, Pune",NUMBER_ OF_CAR_CLEANERS,14,15,16,15,12,9,6
+"Cars24 Hub, Uppal, Hyderabad",NUMBER_ OF_CAR_CLEANERS,2,2,6,6,6,5,5
+"Cars24 Hub, Vaishnavi Sapphire Centre, Yeswanthpur, Bangalore",NUMBER_ OF_CAR_CLEANERS,3,3,4,3,3,3,4
+"Cars24 Hub, Vivekananda Nagar, Coimbatore",NUMBER_ OF_CAR_CLEANERS,8,8,8,10,5,3,6
+"Cars24 Hub, Wave One Mall, Sec-18, Noida",NUMBER_ OF_CAR_CLEANERS,5,5,6,5,6,5,5
+"Cars24 Hub,Celest Mall, Visakhapatnam",NUMBER_ OF_CAR_CLEANERS,3,3,3,4,4,4,3

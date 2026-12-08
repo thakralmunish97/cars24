@@ -23,7 +23,7 @@ CAR_CLEANER_METRIC = "NUMBER_ OF_CAR_CLEANERS"
 
 
 def default_date_range() -> tuple[date, date]:
-    end_date = datetime.now(LOCAL_TIMEZONE).date()
+    end_date = datetime.now(LOCAL_TIMEZONE).date() - timedelta(days=1)
     return end_date - timedelta(days=6), end_date
 
 
