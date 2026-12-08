@@ -1,10 +1,10 @@
 # Cars24 Dashboard
 
-`PullStores.py` fetches ProcessFlows store options, keeps records where `type` is `GS`, and writes hub names and store IDs to `GSHubs.csv`.
+`PullStores.py` fetches ProcessFlows store options, keeps records where `type` is `GS`, and writes hub names, store IDs, and the city parsed after the final comma in each hub name to `GSHubs.csv`.
 
-`PullAttendance.py` fetches attendance records for all store IDs in `GSHubs.csv`. It requests 500 records per page and continues paging when the API reports more records. It counts distinct employees with role `Car cleaner` and status `present`, grouped by their India calendar clock-in date, then writes one row per hub to `AttendanceMetrics.csv`. The default period is the current India date and the preceding six dates. The CSV contains the hub name, the `NUMBER_ OF_CAR_CLEANERS` metric name, and one column per date.
+`PullAttendance.py` fetches attendance records for all store IDs in `GSHubs.csv`. It requests 500 records per page and continues paging when the API reports more records. It counts distinct employees with role `Car cleaner` and status `present`, grouped by their India calendar clock-in date, then writes one row per hub to `AttendanceMetrics.csv`. The default period is the seven completed India calendar dates from D-7 through D-1. The CSV contains the hub name, the `NUMBER_ OF_CAR_CLEANERS` metric name, and one column per date.
 
-`streamlit_app.py` displays the hub list and L7D car cleaner metrics in separate tabs.
+`streamlit_app.py` displays the hub list with a multi-select city filter and L7D car cleaner metrics in separate tabs.
 
 ## Setup
 

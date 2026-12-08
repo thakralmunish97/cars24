@@ -64,13 +64,22 @@ with hub_tab:
         except Exception as exc:
             st.error(f"Could not read GSHubs.csv: {exc}")
         else:
-            required_columns = {"Hub Name", "Store ID"}
+            required_columns = {"Hub Name", "Store ID", "City"}
             missing_columns = required_columns.difference(hubs.columns)
             if missing_columns:
                 st.error(f"GSHubs.csv is missing columns: {', '.join(sorted(missing_columns))}")
             else:
-                st.caption(f"{len(hubs)} GS hubs")
-                st.dataframe(hubs, hide_index=True, use_container_width=True)
+                hubs["City"] = hubs["City"].fillna("").astype(str).str.strip()
+                city_options = sorted(city for city in hubs["City"].unique() if city)
+                selected_cities = st.multiselect(
+                    "Filter by City",
+                    options=city_options,
+                    default=city_options,
+                    placeholder="Select one or more cities",
+                )
+                visible_hubs = hubs[hubs["City"].isin(selected_cities)]
+                st.caption(f"{len(visible_hubs)} of {len(hubs)} GS hubs")
+                st.dataframe(visible_hubs, hide_index=True, use_container_width=True)
 
 with attendance_tab:
     st.subheader("Number of Car Cleaners")

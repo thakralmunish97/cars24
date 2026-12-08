@@ -17,6 +17,10 @@ API_URL = "https://processflows.ai/api/manage-employees/options/"
 ROOT = Path(__file__).resolve().parent
 
 
+def extract_city(hub_name: str) -> str:
+    return hub_name.rsplit(",", 1)[-1].strip()
+
+
 def load_store_payload(source_json: Path | None) -> dict:
     if source_json:
         with source_json.open(encoding="utf-8") as handle:
@@ -47,7 +51,11 @@ def load_store_payload(source_json: Path | None) -> dict:
 
 def get_gs_stores(payload: dict) -> list[dict]:
     stores = [
-        {"name": store.get("name"), "id": store.get("id")}
+        {
+            "name": store.get("name"),
+            "id": store.get("id"),
+            "city": extract_city(store["name"]),
+        }
         for store in payload["data"]["stores"]
         if isinstance(store, dict)
         and store.get("type") == "GS"
@@ -64,9 +72,11 @@ def get_gs_stores(payload: dict) -> list[dict]:
 def save_csv(stores: list[dict], output_path: Path) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", newline="", encoding="utf-8-sig") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["Hub Name", "Store ID"])
-        writer.writerows([[store["name"], store["id"]] for store in stores])
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(["Hub Name", "Store ID", "City"])
+        writer.writerows(
+            [[store["name"], store["id"], store["city"]] for store in stores]
+        )
 
 
 def main() -> None:
@@ -88,7 +98,7 @@ def main() -> None:
     payload = load_store_payload(args.source_json)
     stores = get_gs_stores(payload)
     save_csv(stores, args.output)
-    print(f"Saved {len(stores)} GS hubs with IDs to {args.output.resolve()}")
+    print(f"Saved {len(stores)} GS hubs with IDs and cities to {args.output.resolve()}")
 
 
 if __name__ == "__main__":
