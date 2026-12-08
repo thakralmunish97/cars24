@@ -72,12 +72,17 @@ with hub_tab:
                 hubs["City"] = hubs["City"].fillna("").astype(str).str.strip()
                 city_options = sorted(city for city in hubs["City"].unique() if city)
                 selected_cities = st.multiselect(
-                    "Filter by City",
+                    "City",
                     options=city_options,
-                    default=city_options,
-                    placeholder="Select one or more cities",
+                    default=[],
+                    placeholder="All cities",
+                    help="Select one or more cities to filter the hubs. Clear the selection to show all hubs.",
                 )
-                visible_hubs = hubs[hubs["City"].isin(selected_cities)]
+                visible_hubs = (
+                    hubs
+                    if not selected_cities
+                    else hubs[hubs["City"].isin(selected_cities)]
+                )
                 st.caption(f"{len(visible_hubs)} of {len(hubs)} GS hubs")
                 st.dataframe(visible_hubs, hide_index=True, use_container_width=True)
 
