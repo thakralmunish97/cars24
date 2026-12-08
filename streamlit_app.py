@@ -1,3 +1,4 @@
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -10,6 +11,12 @@ ATTENDANCE_CSV_PATH = Path(__file__).with_name("AttendanceMetrics.csv")
 RED_CMAP = LinearSegmentedColormap.from_list(
     "attendance_reds", ["#C62828", "#FDE0DD"]
 )
+
+
+def format_date_header(column: str) -> str:
+    parsed_date = date.fromisoformat(column)
+    return f"{parsed_date.strftime('%b')} {parsed_date.day}, {parsed_date.strftime('%A')}"
+
 
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
 st.title("Cars24 Dashboard")
@@ -60,27 +67,37 @@ with attendance_tab:
                     for column in metrics.columns
                     if column not in {"Hub Name", "metric"}
                 ]
-                display_metrics = metrics[["Hub Name", *date_columns]].copy()
-                display_metrics[date_columns] = display_metrics[date_columns].apply(
+                date_labels = {
+                    column: format_date_header(column) for column in date_columns
+                }
+                display_date_columns = [date_labels[column] for column in date_columns]
+                display_metrics = metrics[["Hub Name", *date_columns]].copy().rename(
+                    columns=date_labels
+                )
+                display_metrics[display_date_columns] = display_metrics[
+                    display_date_columns
+                ].apply(
                     pd.to_numeric, errors="coerce"
                 ).fillna(0)
                 average_column = "L7D Average"
                 display_metrics.insert(
                     1,
                     average_column,
-                    display_metrics[date_columns].mean(axis=1).round(1),
+                    display_metrics[display_date_columns].mean(axis=1).round(1),
                 )
                 trend_column = "Trend"
                 display_metrics.insert(
                     2,
                     trend_column,
-                    display_metrics[date_columns].values.tolist(),
+                    display_metrics[display_date_columns].values.tolist(),
                 )
                 st.caption(f"{len(display_metrics)} hubs")
-                y_max = max(float(display_metrics[date_columns].to_numpy().max()), 1.0)
+                y_max = max(
+                    float(display_metrics[display_date_columns].to_numpy().max()), 1.0
+                )
                 styled_metrics = (
                     display_metrics.style.background_gradient(
-                        cmap=RED_CMAP, axis=1, subset=date_columns
+                        cmap=RED_CMAP, axis=1, subset=display_date_columns
                     ).format({average_column: "{:.1f}"})
                 )
                 st.dataframe(
