@@ -19,7 +19,7 @@ def format_date_header(column: str) -> str:
     return f"{parsed_date.strftime('%b')} {parsed_date.day}, {parsed_date.strftime('%A')}"
 
 
-def make_trend_svg(values: list[float], y_max: float) -> str:
+def make_comparison_svg(values: list[float], y_max: float) -> str:
     width, height = 140, 34
     left, right, top, bottom = 5, 135, 4, 29
     mean = sum(values) / len(values) if values else 0
@@ -121,13 +121,17 @@ with attendance_tab:
                 y_max = max(
                     float(display_metrics[display_date_columns].to_numpy().max()), 1.0
                 )
+                trend_values = display_metrics[display_date_columns].values.tolist()
                 display_metrics.insert(
                     2,
                     trend_column,
-                    [
-                        make_trend_svg(values, y_max)
-                        for values in display_metrics[display_date_columns].values.tolist()
-                    ],
+                    trend_values,
+                )
+                comparison_column = "Comparison with Average"
+                display_metrics.insert(
+                    3,
+                    comparison_column,
+                    [make_comparison_svg(values, y_max) for values in trend_values],
                 )
                 st.caption(f"{len(display_metrics)} hubs")
                 styled_metrics = (
@@ -140,8 +144,16 @@ with attendance_tab:
                     hide_index=True,
                     use_container_width=True,
                     column_config={
-                        trend_column: st.column_config.ImageColumn(
+                        trend_column: st.column_config.LineChartColumn(
                             "Trend",
+                            width="small",
+                            help="Daily attendance from oldest date to newest date.",
+                            y_min=0,
+                            y_max=y_max,
+                            color="#C62828",
+                        ),
+                        comparison_column: st.column_config.ImageColumn(
+                            "Comparison with Average",
                             width=160,
                             help="Red line shows daily counts; dotted line shows the 7-day mean.",
                         )
