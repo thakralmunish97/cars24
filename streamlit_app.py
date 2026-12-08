@@ -2,10 +2,14 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+from matplotlib.colors import LinearSegmentedColormap
 
 
 CSV_PATH = Path(__file__).with_name("GSHubs.csv")
 ATTENDANCE_CSV_PATH = Path(__file__).with_name("AttendanceMetrics.csv")
+RED_CMAP = LinearSegmentedColormap.from_list(
+    "attendance_reds", ["#C62828", "#FDE0DD"]
+)
 
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
 st.title("Cars24 Dashboard")
@@ -69,7 +73,7 @@ with attendance_tab:
                 st.caption(f"{len(display_metrics)} hubs")
                 styled_metrics = (
                     display_metrics.style.background_gradient(
-                        cmap="RdYlGn", axis=1, subset=date_columns
+                        cmap=RED_CMAP, axis=1, subset=date_columns
                     ).format({average_column: "{:.1f}"})
                 )
                 st.dataframe(styled_metrics, hide_index=True, use_container_width=True)
