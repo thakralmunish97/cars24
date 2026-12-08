@@ -1,16 +1,19 @@
-# GS hubs CSV export
+# Cars24 Dashboard
 
-`PullStores.py` fetches the ProcessFlows store options, keeps records where `type` is `GS`, and writes hub names and store IDs to columns A and B of `GSHubs.csv`.
+`PullStores.py` fetches ProcessFlows store options, keeps records where `type` is `GS`, and writes hub names and store IDs to `GSHubs.csv`.
 
-`streamlit_app.py` displays the CSV as an interactive table.
+`PullAttendance.py` fetches attendance records for all store IDs in `GSHubs.csv`. It requests 500 records per page and continues paging when the API reports more records. It counts distinct employees with role `Car cleaner` and status `present`, grouped by their India calendar clock-in date, then writes one row per hub to `AttendanceMetrics.csv`. The default period is the current India date and the preceding six dates. The CSV contains the hub name, the `NUMBER_ OF_CAR_CLEANERS` metric name, and one column per date.
+
+`streamlit_app.py` displays the hub list and L7D car cleaner metrics in separate tabs.
 
 ## Setup
 
 1. Install dependencies: `python3 -m pip install -r requirements.txt`.
 2. Copy `.env.example` to `.env` and set `PROCESSFLOWS_COOKIE`.
 3. Run: `python3 PullStores.py`.
+4. Fetch attendance: `python3 PullAttendance.py`.
 
-To view the current CSV locally in Streamlit, run `streamlit run streamlit_app.py`.
+To view the dashboard locally, run `streamlit run streamlit_app.py`.
 
 To create the CSV from an exported response without calling ProcessFlows, run `python3 PullStores.py --source-json /path/to/Response.json`.
 
