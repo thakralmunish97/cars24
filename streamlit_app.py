@@ -51,10 +51,26 @@ with attendance_tab:
                     f"{', '.join(sorted(missing_columns))}"
                 )
             else:
-                display_columns = [
-                    column for column in metrics.columns if column != "metric"
+                date_columns = [
+                    column
+                    for column in metrics.columns
+                    if column not in {"Hub Name", "metric"}
                 ]
-                display_metrics = metrics[display_columns]
+                display_metrics = metrics[["Hub Name", *date_columns]].copy()
+                display_metrics[date_columns] = display_metrics[date_columns].apply(
+                    pd.to_numeric, errors="coerce"
+                ).fillna(0)
+                average_column = "L7D Average"
+                display_metrics.insert(
+                    1,
+                    average_column,
+                    display_metrics[date_columns].mean(axis=1).round(1),
+                )
                 st.caption(f"{len(display_metrics)} hubs")
-                st.dataframe(display_metrics, hide_index=True, use_container_width=True)
+                styled_metrics = (
+                    display_metrics.style.background_gradient(
+                        cmap="RdYlGn", axis=1, subset=date_columns
+                    ).format({average_column: "{:.1f}"})
+                )
+                st.dataframe(styled_metrics, hide_index=True, use_container_width=True)
 
