@@ -70,11 +70,32 @@ with attendance_tab:
                     average_column,
                     display_metrics[date_columns].mean(axis=1).round(1),
                 )
+                trend_column = "Trend"
+                display_metrics.insert(
+                    2,
+                    trend_column,
+                    display_metrics[date_columns].values.tolist(),
+                )
                 st.caption(f"{len(display_metrics)} hubs")
+                y_max = max(float(display_metrics[date_columns].to_numpy().max()), 1.0)
                 styled_metrics = (
                     display_metrics.style.background_gradient(
                         cmap=RED_CMAP, axis=1, subset=date_columns
                     ).format({average_column: "{:.1f}"})
                 )
-                st.dataframe(styled_metrics, hide_index=True, use_container_width=True)
+                st.dataframe(
+                    styled_metrics,
+                    hide_index=True,
+                    use_container_width=True,
+                    column_config={
+                        trend_column: st.column_config.LineChartColumn(
+                            "Trend",
+                            width="small",
+                            help="Attendance from oldest date to most recent date.",
+                            y_min=0,
+                            y_max=y_max,
+                            color="#C62828",
+                        )
+                    },
+                )
 
