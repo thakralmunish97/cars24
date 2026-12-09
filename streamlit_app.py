@@ -23,6 +23,14 @@ def format_date_header(column: str) -> str:
     return f"{parsed_date.strftime('%b')} {parsed_date.day}, {parsed_date.strftime('%A')}"
 
 
+def is_date_column(column: str) -> bool:
+    try:
+        date.fromisoformat(str(column))
+    except ValueError:
+        return False
+    return True
+
+
 def make_comparison_svg(values: list[float], y_max: float) -> str:
     width, height = 140, 34
     left, right, top, bottom = 5, 135, 4, 29
@@ -88,9 +96,7 @@ def render_attendance_metrics(
         st.info("No hub metrics match the selected cities.")
         return
 
-    date_columns = [
-        column for column in metrics.columns if column not in {"Hub Name", "City", "metric"}
-    ]
+    date_columns = [column for column in metrics.columns if is_date_column(column)]
     date_labels = {column: format_date_header(column) for column in date_columns}
     display_date_columns = [date_labels[column] for column in date_columns]
     display_metrics = metrics[["City", "Hub Name", *date_columns]].copy().rename(
