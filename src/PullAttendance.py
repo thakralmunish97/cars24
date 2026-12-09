@@ -20,7 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = PROJECT_ROOT / "data"
 PAGE_SIZE = 500
 LOCAL_TIMEZONE = ZoneInfo("Asia/Kolkata")
-CAR_CLEANER_METRIC = "NUMBER_ OF_CAR_CLEANERS"
+CAR_CLEANER_METRIC = "NUMBER_OF_CAR_CLEANERS"
 
 
 def default_date_range() -> tuple[date, date]:
@@ -144,8 +144,29 @@ def employee_key(record: dict) -> str | None:
     return f"record:{record_id}" if record_id not in (None, "") else None
 
 
+def vendor_name(record: dict) -> str | None:
+    """Return a normalized vendor name when the API includes one."""
+    employee = record.get("employee")
+    candidates = [
+        record.get("vendor_name"),
+        record.get("employee_vendor_name"),
+        record.get("employee_source"),
+        record.get("vendor"),
+        employee.get("vendor_name") if isinstance(employee, dict) else None,
+        employee.get("vendor") if isinstance(employee, dict) else None,
+    ]
+    for candidate in candidates:
+        if isinstance(candidate, dict):
+            candidate = candidate.get("name")
+        value = "_".join(str(candidate or "").split()).upper()
+        if value:
+            return value
+    return None
+
+
 def add_cleaner_attendance(
     counts: dict[str, dict[date, set[str]]],
+    vendor_counts: dict[str, dict[date, dict[str, set[str]]]],
     store_id: str,
     records: list[dict],
     start_date: date,
@@ -162,17 +183,26 @@ def add_cleaner_attendance(
         if day is None or person is None or not start_date <= day <= end_date:
             continue
         counts.setdefault(store_id, {}).setdefault(day, set()).add(person)
+        vendor = vendor_name(record)
+        if vendor:
+            vendor_counts.setdefault(store_id, {}).setdefault(day, {}).setdefault(
+                vendor, set()
+            ).add(person)
 
 
 def save_metrics(
     hubs: list[dict[str, str]],
     counts: dict[str, dict[date, set[str]]],
+    vendor_counts: dict[str, dict[date, dict[str, set[str]]]],
     start_date: date,
     end_date: date,
     output_path: Path,
 ) -> None:
-    days = [start_date + timedelta(days=offset) for offset in range((end_date - start_date).days + 1)]
-    columns = ["Hub Name", "metric", *[day.isoformat() for day in days]]
+    days = [
+        start_date + timedelta(days=offset)
+        for offset in range((end_date - start_date).days + 1)
+    ]
+    columns = ["Hub Name", "metric", "Vendor", *[day.isoformat() for day in days]]
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
@@ -185,16 +215,47 @@ def save_metrics(
             delete=False,
         ) as handle:
             temporary_path = Path(handle.name)
-            writer = csv.DictWriter(handle, fieldnames=columns)
+            writer = csv.DictWriter(handle, fieldnames=columns, lineterminator="\n")
             writer.writeheader()
             for hub in hubs:
                 store_counts = counts.get(hub["Store ID"], {})
-                row: dict[str, object] = {
-                    "Hub Name": hub["Hub Name"],
-                    "metric": CAR_CLEANER_METRIC,
-                }
-                row.update({day.isoformat(): len(store_counts.get(day, set())) for day in days})
-                writer.writerow(row)
+                rows: list[tuple[str, dict[date, set[str]]]] = [
+                    ("TOTAL", store_counts)
+                ]
+                all_vendors = sorted(
+                    {
+                        vendor
+                        for day_vendors in vendor_counts.get(
+                            hub["Store ID"], {}
+                        ).values()
+                        for vendor in day_vendors
+                    }
+                )
+                rows.extend(
+                    (
+                        vendor,
+                        {
+                            day: vendor_counts.get(hub["Store ID"], {})
+                            .get(day, {})
+                            .get(vendor, set())
+                            for day in days
+                        },
+                    )
+                    for vendor in all_vendors
+                )
+                for vendor, vendor_day_counts in rows:
+                    row: dict[str, object] = {
+                        "Hub Name": hub["Hub Name"],
+                        "metric": CAR_CLEANER_METRIC,
+                        "Vendor": vendor,
+                    }
+                    row.update(
+                        {
+                            day.isoformat(): len(vendor_day_counts.get(day, set()))
+                            for day in days
+                        }
+                    )
+                    writer.writerow(row)
         temporary_path.replace(output_path)
     finally:
         if temporary_path and temporary_path.exists():
@@ -230,6 +291,7 @@ def main() -> None:
 
     hubs = read_hubs(args.hubs)
     counts: dict[str, dict[date, set[str]]] = {}
+    vendor_counts: dict[str, dict[date, dict[str, set[str]]]] = {}
     with requests.Session() as session:
         session.headers.update({"Accept": "application/json", "Cookie": cookie})
         for index, hub in enumerate(hubs, start=1):
@@ -237,11 +299,18 @@ def main() -> None:
                 session, hub["Store ID"], args.start_date, args.end_date
             )
             add_cleaner_attendance(
-                counts, hub["Store ID"], records, args.start_date, args.end_date
+                counts,
+                vendor_counts,
+                hub["Store ID"],
+                records,
+                args.start_date,
+                args.end_date,
             )
             print(f"Processed attendance ({index}/{len(hubs)} hubs)")
 
-    save_metrics(hubs, counts, args.start_date, args.end_date, args.output)
+    save_metrics(
+        hubs, counts, vendor_counts, args.start_date, args.end_date, args.output
+    )
     print(
         f"Saved car cleaner attendance metrics for {len(hubs)} hubs, "
         f"{args.start_date} through {args.end_date}, to {args.output.resolve()}"
