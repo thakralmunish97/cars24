@@ -261,7 +261,7 @@ def render_vendor_day(
             output_data[("Percentage of Car Cleaners", vendor_name)] = [0.0] * len(hubs)
         else:
             output_data[("Percentage of Car Cleaners", vendor_name)] = (
-                hubs["Hub Name"].map(source_column).fillna(0).round(1).to_numpy()
+                hubs["Hub Name"].map(source_column).fillna(0).round(3).to_numpy()
             )
     output = pd.DataFrame(output_data)
     output.columns = pd.MultiIndex.from_tuples(output.columns)
