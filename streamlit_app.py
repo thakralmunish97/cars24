@@ -201,12 +201,22 @@ def render_vendor_day(
         averages["Vendor"] = (
             averages["Vendor"].fillna("").astype(str).str.strip().str.upper()
         )
+        metric_precision = (
+            3
+            if "metric" in frame.columns
+            and frame["metric"].fillna("").astype(str).str.upper().eq(
+                "PERCENTAGE_OF_CAR_CLEANERS"
+            ).any()
+            else 1
+        )
         if "L7D" in frame.columns:
             averages["L7D Average"] = pd.to_numeric(
                 frame["L7D"], errors="coerce"
-            ).fillna(0).round(1).to_numpy()
+            ).fillna(0).round(metric_precision).to_numpy()
         else:
-            averages["L7D Average"] = averages[date_columns].mean(axis=1).round(1)
+            averages["L7D Average"] = averages[date_columns].mean(axis=1).round(
+                metric_precision
+            )
         return averages.pivot_table(
             index="Hub Name", columns="Vendor", values="L7D Average", aggfunc="first"
         )
