@@ -7,7 +7,7 @@ import streamlit as st
 from matplotlib.colors import LinearSegmentedColormap
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parent
 DATA_DIR = PROJECT_ROOT / "data"
 CSV_PATH = DATA_DIR / "GSHubs.csv"
 ATTENDANCE_CSV_PATH = DATA_DIR / "AttendanceMetrics.csv"
