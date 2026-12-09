@@ -1,5 +1,6 @@
 import base64
 from datetime import date
+from html import escape
 from pathlib import Path
 
 import pandas as pd
@@ -309,6 +310,102 @@ def render_vendor_day(
         display_table,
         hide_index=True,
         use_container_width=True,
+    )
+
+    st.markdown("**Column Totals**")
+    count_metrics = count_metrics[
+        count_metrics["Hub Name"].fillna("").astype(str).str.strip().str.upper()
+        != "ALL"
+    ].copy()
+    count_metrics["Vendor"] = (
+        count_metrics["Vendor"].fillna("").astype(str).str.strip().str.upper()
+    )
+    count_metrics[date_columns] = count_metrics[date_columns].apply(
+        pd.to_numeric, errors="coerce"
+    ).fillna(0)
+    total_by_day = count_metrics[
+        count_metrics["Vendor"] == "TOTAL"
+    ][date_columns].sum()
+    overall_total_average = float(total_by_day.mean()) if date_columns else 0.0
+
+    code_by_display_name = {name: code for code, name in vendor_names.items()}
+    cleaner_totals = {"Total": overall_total_average}
+    vendor_shares: dict[str, float] = {}
+    total_cleaner_days = float(total_by_day.sum())
+    for display_name in vendor_names_in_order:
+        vendor_code = code_by_display_name.get(display_name, display_name.upper())
+        vendor_by_day = count_metrics[
+            count_metrics["Vendor"] == vendor_code
+        ][date_columns].sum()
+        cleaner_totals[display_name] = float(vendor_by_day.mean()) if date_columns else 0.0
+        vendor_shares[display_name] = (
+            float(vendor_by_day.sum()) / total_cleaner_days
+            if total_cleaner_days
+            else 0.0
+        )
+
+    count_headers = ["Total", *vendor_names_in_order]
+    percentage_headers = vendor_names_in_order
+    count_header_html = "".join(f"<th>{escape(name)}</th>" for name in count_headers)
+    percentage_header_html = "".join(
+        f"<th>{escape(name)}</th>" for name in percentage_headers
+    )
+    count_values_html = "".join(
+        f"<td>{cleaner_totals.get(name, 0.0):.1f}</td>" for name in count_headers
+    )
+    percentage_values_html = "".join(
+        f"<td>{vendor_shares.get(name, 0.0):.1%}</td>"
+        for name in percentage_headers
+    )
+    st.html(
+        f"""
+        <style>
+        .vendor-totals-scroll {{
+            max-width: 100%;
+            overflow-x: auto;
+            border: 1px solid rgba(128, 128, 128, 0.35);
+            border-radius: 0.5rem;
+        }}
+        .vendor-totals-scroll table {{
+            border-collapse: collapse;
+            min-width: max-content;
+            white-space: nowrap;
+            width: 100%;
+        }}
+        .vendor-totals-scroll th,
+        .vendor-totals-scroll td {{
+            padding: 0.55rem 0.8rem;
+            text-align: right;
+            border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+        }}
+        .vendor-totals-scroll thead th {{
+            background: rgba(128, 128, 128, 0.12);
+            font-weight: 600;
+        }}
+        .vendor-totals-scroll .row-label {{
+            text-align: left;
+            position: sticky;
+            left: 0;
+            background: var(--background-color);
+            z-index: 1;
+        }}
+        </style>
+        <div class="vendor-totals-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th class="row-label" rowspan="2">Summary</th>
+                <th colspan="{len(count_headers)}">Number of Car Cleaners</th>
+                <th colspan="{len(percentage_headers)}">Percentage of Car Cleaners</th>
+              </tr>
+              <tr>{count_header_html}{percentage_header_html}</tr>
+            </thead>
+            <tbody>
+              <tr><th class="row-label">All Hubs</th>{count_values_html}{percentage_values_html}</tr>
+            </tbody>
+          </table>
+        </div>
+        """
     )
 
 
