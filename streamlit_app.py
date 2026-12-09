@@ -131,7 +131,12 @@ def render_attendance_metrics(
     st.caption(f"{len(display_metrics)} of {len(city_by_hub)} hubs")
     styled_metrics = display_metrics.style.background_gradient(
         cmap=RED_CMAP, axis=1, subset=display_date_columns
-    ).format({average_column: "{:.1f}"})
+    ).format(
+        {
+            average_column: "{:.1f}",
+            **{column: "{:.0f}" for column in display_date_columns},
+        }
+    )
     st.dataframe(
         styled_metrics,
         hide_index=True,
