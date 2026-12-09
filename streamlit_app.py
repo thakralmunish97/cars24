@@ -63,6 +63,79 @@ def make_comparison_svg(values: list[float], y_max: float) -> str:
     return f"data:image/svg+xml;base64,{encoded}"
 
 
+def render_totals_band(groups: list[tuple[str, list[tuple[str, str]]]]) -> None:
+    group_html = []
+    for title, cards in groups:
+        card_html = "".join(
+            "<div class='totals-card'>"
+            f"<div class='totals-label'>{escape(label)}</div>"
+            f"<div class='totals-value'>{escape(value)}</div>"
+            "</div>"
+            for label, value in cards
+        )
+        group_html.append(
+            "<section class='totals-group'>"
+            f"<div class='totals-title'>{escape(title)}</div>"
+            f"<div class='totals-scroll'><div class='totals-track'>{card_html}</div></div>"
+            "</section>"
+        )
+
+    st.html(
+        """
+        <style>
+        .totals-group { margin: 0 0 0.9rem; }
+        .totals-title {
+            color: #1565C0;
+            font-size: 0.92rem;
+            font-weight: 650;
+            margin: 0 0 0.4rem;
+        }
+        .totals-scroll {
+            max-width: 100%;
+            overflow-x: auto;
+            overscroll-behavior-x: contain;
+            border: 1px solid rgba(128, 128, 128, 0.3);
+            border-radius: 0.55rem;
+            scrollbar-gutter: stable;
+        }
+        .totals-track {
+            display: flex;
+            flex-wrap: nowrap;
+            gap: 0.55rem;
+            min-width: max-content;
+            padding: 0.55rem;
+        }
+        .totals-card {
+            box-sizing: border-box;
+            flex: 0 0 140px;
+            min-height: 4.2rem;
+            padding: 0.55rem 0.7rem;
+            border: 1px solid rgba(25, 118, 210, 0.22);
+            border-radius: 0.45rem;
+            background: rgba(25, 118, 210, 0.055);
+            white-space: nowrap;
+        }
+        .totals-label {
+            overflow: hidden;
+            color: #52606D;
+            font-size: 0.76rem;
+            text-overflow: ellipsis;
+        }
+        .totals-value {
+            margin-top: 0.25rem;
+            color: var(--text-color, #262730);
+            font-size: 1.15rem;
+            font-weight: 650;
+            line-height: 1.25;
+        }
+        </style>
+        """
+        + "<div class='totals-band'>"
+        + "".join(group_html)
+        + "</div>"
+    )
+
+
 def render_attendance_metrics(
     metrics: pd.DataFrame, city_by_hub: dict[str, str]
 ) -> None:
@@ -159,12 +232,13 @@ def render_attendance_metrics(
         },
     )
     st.markdown("**Column Totals**")
-    total_cells = st.columns(len(display_date_columns) + 1)
-    with total_cells[0]:
-        st.metric(average_column, f"{display_metrics[average_column].sum():.1f}")
-    for cell, column in zip(total_cells[1:], display_date_columns):
-        with cell:
-            st.metric(column, f"{display_metrics[column].sum():.0f}")
+    daily_totals = [
+        (average_column, f"{display_metrics[average_column].sum():.1f}")
+    ] + [
+        (column, f"{display_metrics[column].sum():.0f}")
+        for column in display_date_columns
+    ]
+    render_totals_band([("Number of Car Cleaners", daily_totals)])
 
 
 def render_vendor_day(
@@ -344,68 +418,22 @@ def render_vendor_day(
             else 0.0
         )
 
-    count_headers = ["Total", *vendor_names_in_order]
-    percentage_headers = vendor_names_in_order
-    count_header_html = "".join(f"<th>{escape(name)}</th>" for name in count_headers)
-    percentage_header_html = "".join(
-        f"<th>{escape(name)}</th>" for name in percentage_headers
-    )
-    count_values_html = "".join(
-        f"<td>{cleaner_totals.get(name, 0.0):.1f}</td>" for name in count_headers
-    )
-    percentage_values_html = "".join(
-        f"<td>{vendor_shares.get(name, 0.0):.1%}</td>"
-        for name in percentage_headers
-    )
-    st.html(
-        f"""
-        <style>
-        .vendor-totals-scroll {{
-            max-width: 100%;
-            overflow-x: auto;
-            border: 1px solid rgba(128, 128, 128, 0.35);
-            border-radius: 0.5rem;
-        }}
-        .vendor-totals-scroll table {{
-            border-collapse: collapse;
-            min-width: max-content;
-            white-space: nowrap;
-            width: 100%;
-        }}
-        .vendor-totals-scroll th,
-        .vendor-totals-scroll td {{
-            padding: 0.55rem 0.8rem;
-            text-align: right;
-            border-bottom: 1px solid rgba(128, 128, 128, 0.25);
-        }}
-        .vendor-totals-scroll thead th {{
-            background: rgba(128, 128, 128, 0.12);
-            font-weight: 600;
-        }}
-        .vendor-totals-scroll .row-label {{
-            text-align: left;
-            position: sticky;
-            left: 0;
-            background: var(--background-color);
-            z-index: 1;
-        }}
-        </style>
-        <div class="vendor-totals-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th class="row-label" rowspan="2">Summary</th>
-                <th colspan="{len(count_headers)}">Number of Car Cleaners</th>
-                <th colspan="{len(percentage_headers)}">Percentage of Car Cleaners</th>
-              </tr>
-              <tr>{count_header_html}{percentage_header_html}</tr>
-            </thead>
-            <tbody>
-              <tr><th class="row-label">All Hubs</th>{count_values_html}{percentage_values_html}</tr>
-            </tbody>
-          </table>
-        </div>
-        """
+    st.markdown("**Column Totals**")
+    count_cards = [
+        ("Total", f"{cleaner_totals.get('Total', 0.0):.1f}")
+    ] + [
+        (name, f"{cleaner_totals.get(name, 0.0):.1f}")
+        for name in vendor_names_in_order
+    ]
+    percentage_cards = [
+        (name, f"{vendor_shares.get(name, 0.0):.1%}")
+        for name in vendor_names_in_order
+    ]
+    render_totals_band(
+        [
+            ("Number of Car Cleaners", count_cards),
+            ("Percentage of Car Cleaners", percentage_cards),
+        ]
     )
 
 
