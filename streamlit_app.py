@@ -75,6 +75,9 @@ def render_attendance_metrics(
         return
 
     metrics = metrics[metrics["Vendor"].fillna("").astype(str).str.upper() == "TOTAL"].copy()
+    all_hub_mask = metrics["Hub Name"].fillna("").astype(str).str.strip().str.upper() == "ALL"
+    all_hub_metrics = metrics[all_hub_mask].copy()
+    metrics = metrics[~all_hub_mask].copy()
     metrics.insert(
         1,
         "City",
@@ -127,8 +130,42 @@ def render_attendance_metrics(
         comparison_column,
         [make_comparison_svg(values, y_max) for values in trend_values],
     )
+    if selected_cities or all_hub_metrics.empty:
+        total_dates = display_metrics[display_date_columns].sum()
+        total_average = display_metrics[average_column].sum().round(1)
+    else:
+        all_hub_row = all_hub_metrics.iloc[0]
+        total_dates = pd.Series(
+            {
+                date_labels[column]: pd.to_numeric(
+                    pd.Series([all_hub_row[column]]), errors="coerce"
+                ).fillna(0).iloc[0]
+                for column in date_columns
+            }
+        )
+        total_average = (
+            round(float(all_hub_row["L7D"]), 1)
+            if "L7D" in all_hub_metrics.columns
+            else round(float(total_dates.mean()), 1)
+        )
+    total_row: dict[str, object] = {
+        "City": "TOTAL",
+        "Hub Name": "",
+        average_column: total_average,
+        trend_column: None,
+        comparison_column: None,
+    }
+    total_row.update(
+        {
+            column: total_dates[column]
+            for column in display_date_columns
+        }
+    )
+    display_metrics = pd.concat(
+        [display_metrics, pd.DataFrame([total_row])], ignore_index=True
+    )
 
-    st.caption(f"{len(display_metrics)} of {len(city_by_hub)} hubs")
+    st.caption(f"{len(display_metrics) - 1} of {len(city_by_hub)} hubs")
     styled_metrics = display_metrics.style.background_gradient(
         cmap=RED_CMAP, axis=1, subset=display_date_columns
     ).format({average_column: "{:.1f}"})
@@ -171,15 +208,29 @@ def render_vendor_day(
     if not {"Vendor Code", "Vendor Name"}.issubset(vendors.columns):
         st.error("Vendors.csv must contain Vendor Code and Vendor Name columns.")
         return
+    all_hub_mask = (
+        metrics["Hub Name"].fillna("").astype(str).str.strip().str.upper() == "ALL"
+    )
+    all_hub_metrics = metrics[all_hub_mask].copy()
+    metrics = metrics[~all_hub_mask].copy()
     if "metric" in metrics.columns:
         metric_names = metrics["metric"].fillna("").astype(str).str.upper()
         count_metrics = metrics[metric_names == "NUMBER_OF_CAR_CLEANERS"].copy()
         percentage_metrics = metrics[
             metric_names == "PERCENTAGE_OF_CAR_CLEANERS"
         ].copy()
+        all_metric_names = all_hub_metrics["metric"].fillna("").astype(str).str.upper()
+        all_count_metrics = all_hub_metrics[
+            all_metric_names == "NUMBER_OF_CAR_CLEANERS"
+        ].copy()
+        all_percentage_metrics = all_hub_metrics[
+            all_metric_names == "PERCENTAGE_OF_CAR_CLEANERS"
+        ].copy()
     else:
         count_metrics = metrics.copy()
         percentage_metrics = metrics.iloc[0:0].copy()
+        all_count_metrics = all_hub_metrics.copy()
+        all_percentage_metrics = all_hub_metrics.iloc[0:0].copy()
 
     date_columns = sorted(
         [
@@ -266,7 +317,10 @@ def render_vendor_day(
     output = pd.DataFrame(output_data)
     output.columns = pd.MultiIndex.from_tuples(output.columns)
 
-    st.subheader("Number of Car Cleaners")
+    total_row: dict[tuple[str, str], object] = {
+        ("Location", "City"): "TOTAL",
+        ("Location", "Hub Name"): "",
+    }
     number_columns = [
         column
         for column in output.columns
@@ -277,6 +331,64 @@ def render_vendor_day(
         for column in output.columns
         if column[0] == "Percentage of Car Cleaners"
     ]
+    all_count_metrics["Vendor"] = (
+        all_count_metrics["Vendor"].fillna("").astype(str).str.upper()
+    )
+    all_percentage_metrics["Vendor"] = (
+        all_percentage_metrics["Vendor"].fillna("").astype(str).str.upper()
+    )
+    for column in number_columns:
+        vendor_code = next(
+            (code for code, name in vendor_names.items() if name == column[1]),
+            "TOTAL" if column[1] == "Total" else column[1].upper(),
+        )
+        all_rows = all_count_metrics[all_count_metrics["Vendor"] == vendor_code]
+        if not all_rows.empty and "L7D" in all_rows.columns:
+            total_row[column] = pd.to_numeric(
+                all_rows.iloc[0]["L7D"], errors="coerce"
+            )
+        else:
+            total_row[column] = (
+                pd.to_numeric(output[column], errors="coerce").sum().round(1)
+            )
+
+    total_counts_by_date = count_metrics[
+        count_metrics["Vendor"].fillna("").astype(str).str.upper() == "TOTAL"
+    ][date_columns].apply(pd.to_numeric, errors="coerce").fillna(0).sum()
+    for column in percentage_columns:
+        vendor_code = next(
+            (
+                code
+                for code, name in vendor_names.items()
+                if name == column[1]
+            ),
+            column[1].upper(),
+        )
+        all_rows = all_percentage_metrics[
+            all_percentage_metrics["Vendor"] == vendor_code
+        ]
+        if not all_rows.empty and "L7D" in all_rows.columns:
+            total_row[column] = pd.to_numeric(
+                all_rows.iloc[0]["L7D"], errors="coerce"
+            )
+        else:
+            vendor_counts_by_date = count_metrics[
+                count_metrics["Vendor"].fillna("").astype(str).str.upper()
+                == vendor_code
+            ][date_columns].apply(pd.to_numeric, errors="coerce").fillna(0).sum()
+            daily_shares = vendor_counts_by_date.div(
+                total_counts_by_date.replace(0, float("nan"))
+            ).dropna()
+            total_row[column] = (
+                round(float(daily_shares.mean()), 3) if not daily_shares.empty else 0.0
+            )
+    total_output = pd.DataFrame(
+        [[total_row.get(column, 0) for column in output.columns]],
+        columns=output.columns,
+    )
+    output = pd.concat([output, total_output], ignore_index=True)
+
+    st.subheader("Number of Car Cleaners")
     display_table = output.style.format(
         {
             **{column: "{:.1f}" for column in number_columns},
