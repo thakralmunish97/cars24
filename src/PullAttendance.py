@@ -263,6 +263,15 @@ def save_metrics(
                     row.update(day_values)
                     writer.writerow(row)
                     if vendor != "TOTAL":
+                        l7d_days = date_columns[-7:]
+                        l7d_vendor_total = sum(
+                            len(vendor_day_counts.get(date.fromisoformat(day), set()))
+                            for day in l7d_days
+                        )
+                        l7d_hub_total = sum(
+                            len(store_counts.get(date.fromisoformat(day), set()))
+                            for day in l7d_days
+                        )
                         percentage_values = {
                             day.isoformat(): round(
                                 len(vendor_day_counts.get(day, set()))
@@ -277,14 +286,9 @@ def save_metrics(
                             "Hub Name": hub["Hub Name"],
                             "metric": CAR_CLEANER_PERCENTAGE_METRIC,
                             "Vendor": vendor,
-                            "L7D": round(
-                                sum(
-                                    percentage_values[column]
-                                    for column in date_columns[-7:]
-                                )
-                                / max(len(date_columns[-7:]), 1),
-                                3,
-                            ),
+                            "L7D": round(l7d_vendor_total / l7d_hub_total, 3)
+                            if l7d_hub_total
+                            else 0.0,
                         }
                         percentage_row.update(percentage_values)
                         writer.writerow(percentage_row)
