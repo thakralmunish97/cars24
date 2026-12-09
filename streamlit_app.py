@@ -143,9 +143,9 @@ def render_attendance_metrics(
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
 st.title("Cars24 Dashboard")
 
-hub_tab, attendance_tab = st.tabs(["Hubs", "L7D"])
+raw_tab, attendance_tab = st.tabs(["Raw", "L7D"])
 
-with hub_tab:
+with raw_tab:
     if not CSV_PATH.exists():
         st.error("GSHubs.csv is missing. Keep it in the same folder as this app.")
     else:
@@ -202,6 +202,7 @@ with hub_tab:
                     else hubs[hubs["City"].isin(selected_cities)]
                 )
                 visible_hubs = visible_hubs[["City", "Hub Name", "Store ID"]]
+                st.subheader("GS Hubs")
                 st.caption(f"{len(visible_hubs)} of {len(hubs)} GS hubs")
                 st.dataframe(visible_hubs, hide_index=True, use_container_width=True)
 
