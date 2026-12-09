@@ -266,8 +266,7 @@ def render_vendor_day(
     output = pd.DataFrame(output_data)
     output.columns = pd.MultiIndex.from_tuples(output.columns)
 
-    st.subheader("L7D Average by Hub and Vendor")
-    st.caption(f"Average attendance across the latest {len(date_columns)} dates")
+    st.subheader("Number of Car Cleaners")
     number_columns = [
         column
         for column in output.columns
