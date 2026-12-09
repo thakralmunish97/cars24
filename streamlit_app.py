@@ -157,6 +157,13 @@ def render_attendance_metrics(
             ),
         },
     )
+    st.markdown("**Column Totals**")
+    total_cells = st.columns(len(display_date_columns) + 1)
+    with total_cells[0]:
+        st.metric(average_column, f"{display_metrics[average_column].sum():.1f}")
+    for cell, column in zip(total_cells[1:], display_date_columns):
+        with cell:
+            st.metric(column, f"{display_metrics[column].sum():.0f}")
 
 
 def render_vendor_day(
