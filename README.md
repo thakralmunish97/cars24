@@ -2,9 +2,9 @@
 
 `src/PullStores.py` fetches ProcessFlows store options, keeps records where `type` is `GS`, and writes hub names, store IDs, and the city parsed after the final comma in each hub name to `data/GSHubs.csv`.
 
-`src/PullAttendance.py` fetches attendance records for all store IDs in `data/GSHubs.csv`. It requests 500 records per page and continues paging when the API reports more records. It counts distinct employees with role `Car cleaner` and status `present`, grouped by their India calendar clock-in date, then writes one row per hub to `data/AttendanceMetrics.csv`. The default period is the seven completed India calendar dates from D-7 through D-1. The CSV contains the hub name, the `NUMBER_ OF_CAR_CLEANERS` metric name, and one column per date.
+`src/PullAttendance.py` fetches attendance records for all store IDs in `data/GSHubs.csv`. It requests 500 records per page and continues paging when the API reports more records. It counts distinct employees with role `Car cleaner` and status `present`, grouped by hub, vendor and India calendar clock-in date, then writes the results to `data/AttendanceMetrics.csv`. Each hub has a `TOTAL` row and vendor-specific rows. Vendor display names are mapped from `data/fixed/Vendors.csv`. The default period is the seven completed India calendar dates from D-7 through D-1.
 
-`streamlit_app.py` displays the hub list in a `Raw` tab and car cleaner metrics in a `Day` tab, each with a multi-select city filter.
+`streamlit_app.py` displays the hub list in a `Raw` tab, daily car cleaner metrics in a `Day` tab, and per-vendor seven-day average metrics in a `Vendor x Day` tab.
 
 ## Setup
 

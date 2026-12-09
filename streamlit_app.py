@@ -11,6 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 DATA_DIR = PROJECT_ROOT / "data"
 CSV_PATH = DATA_DIR / "GSHubs.csv"
 ATTENDANCE_CSV_PATH = DATA_DIR / "AttendanceMetrics.csv"
+VENDORS_CSV_PATH = DATA_DIR / "fixed" / "Vendors.csv"
 ACCENT_BLUE = "#1976D2"
 RED_CMAP = LinearSegmentedColormap.from_list(
     "attendance_reds", ["#C62828", "#FDE0DD"]
@@ -56,7 +57,7 @@ def make_comparison_svg(values: list[float], y_max: float) -> str:
 def render_attendance_metrics(
     metrics: pd.DataFrame, city_by_hub: dict[str, str]
 ) -> None:
-    required_columns = {"Hub Name", "metric"}
+    required_columns = {"Hub Name", "metric", "Vendor"}
     missing_columns = required_columns.difference(metrics.columns)
     if missing_columns:
         st.error(
@@ -65,7 +66,7 @@ def render_attendance_metrics(
         )
         return
 
-    metrics = metrics.copy()
+    metrics = metrics[metrics["Vendor"].fillna("").astype(str).str.upper() == "TOTAL"].copy()
     metrics.insert(
         1,
         "City",
@@ -143,10 +144,94 @@ def render_attendance_metrics(
     )
 
 
+def render_vendor_day(
+    metrics: pd.DataFrame, hubs: pd.DataFrame, vendors: pd.DataFrame
+) -> None:
+    required_metrics = {"Hub Name", "Vendor"}
+    missing_metrics = required_metrics.difference(metrics.columns)
+    if missing_metrics:
+        st.error(
+            "AttendanceMetrics.csv is missing columns: "
+            f"{', '.join(sorted(missing_metrics))}"
+        )
+        return
+    if not {"Hub Name", "City"}.issubset(hubs.columns):
+        st.error("GSHubs.csv must contain Hub Name and City columns.")
+        return
+    if not {"Vendor Code", "Vendor Name"}.issubset(vendors.columns):
+        st.error("Vendors.csv must contain Vendor Code and Vendor Name columns.")
+        return
+
+    date_columns = sorted(
+        [
+            column
+            for column in metrics.columns
+            if column not in {"Hub Name", "metric", "Vendor"}
+            and pd.notna(pd.to_datetime(column, format="%Y-%m-%d", errors="coerce"))
+        ]
+    )[-7:]
+    if not date_columns:
+        st.info("AttendanceMetrics.csv has no date columns to average.")
+        return
+
+    averages = metrics[["Hub Name", "Vendor", *date_columns]].copy()
+    averages[date_columns] = averages[date_columns].apply(
+        pd.to_numeric, errors="coerce"
+    ).fillna(0)
+    averages["Vendor"] = (
+        averages["Vendor"].fillna("").astype(str).str.strip().str.upper()
+    )
+    averages["L7D Average"] = averages[date_columns].mean(axis=1).round(1)
+    average_by_vendor = averages.pivot_table(
+        index="Hub Name", columns="Vendor", values="L7D Average", aggfunc="first"
+    )
+
+    vendor_names = {
+        str(row["Vendor Code"]).strip().upper(): str(row["Vendor Name"]).strip()
+        for _, row in vendors.iterrows()
+    }
+    average_by_vendor = average_by_vendor.rename(
+        columns=lambda code: "Total" if code == "TOTAL" else vendor_names.get(code, code)
+    )
+    output = hubs[["City", "Hub Name"]].copy().merge(
+        average_by_vendor, how="left", left_on="Hub Name", right_index=True
+    )
+
+    fixed_order = ["Total", "HR One", "SSS"]
+    remaining_names = sorted(
+        (
+            set(vendor_names.values())
+            | {
+                column
+                for column in average_by_vendor.columns
+                if column not in fixed_order
+            }
+        )
+        - set(fixed_order)
+    )
+    vendor_columns = [*fixed_order, *remaining_names]
+    for column in vendor_columns:
+        if column not in output.columns:
+            output[column] = 0.0
+        output[column] = (
+            pd.to_numeric(output[column], errors="coerce").fillna(0).round(1)
+        )
+
+    st.subheader("Number of Car Cleaners")
+    st.caption(f"Average attendance across the latest {len(date_columns)} dates")
+    st.dataframe(
+        output[["City", "Hub Name", *vendor_columns]].style.format(
+            {column: "{:.1f}" for column in vendor_columns}
+        ),
+        hide_index=True,
+        use_container_width=True,
+    )
+
+
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
 st.title("Cars24 Dashboard")
 
-raw_tab, day_tab = st.tabs(["Raw", "Day"])
+raw_tab, day_tab, vendor_day_tab = st.tabs(["Raw", "Day", "Vendor x Day"])
 
 with raw_tab:
     if not CSV_PATH.exists():
@@ -222,4 +307,24 @@ with day_tab:
             city_hubs["City"] = city_hubs["City"].fillna("").astype(str).str.strip()
             city_by_hub = dict(zip(city_hubs["Hub Name"], city_hubs["City"]))
             render_attendance_metrics(metrics, city_by_hub)
+
+with vendor_day_tab:
+    if not ATTENDANCE_CSV_PATH.exists():
+        st.info("No AttendanceMetrics.csv yet. Run `python3 src/PullAttendance.py` to fetch it.")
+    elif not CSV_PATH.exists():
+        st.error("GSHubs.csv is missing. Run `python3 src/PullStores.py` to create it.")
+    elif not VENDORS_CSV_PATH.exists():
+        st.error("Vendor mappings are missing from data/fixed/Vendors.csv.")
+    else:
+        try:
+            vendor_day_metrics = pd.read_csv(ATTENDANCE_CSV_PATH)
+            vendor_day_hubs = pd.read_csv(CSV_PATH, usecols=["Hub Name", "City"])
+            vendor_lookup = pd.read_csv(VENDORS_CSV_PATH)
+        except Exception as exc:
+            st.error(f"Could not load vendor attendance data: {exc}")
+        else:
+            vendor_day_hubs["City"] = (
+                vendor_day_hubs["City"].fillna("").astype(str).str.strip()
+            )
+            render_vendor_day(vendor_day_metrics, vendor_day_hubs, vendor_lookup)
 
