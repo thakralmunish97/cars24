@@ -4,7 +4,7 @@
 
 `PullAttendance.py` fetches attendance records for all store IDs in `GSHubs.csv`. It requests 500 records per page and continues paging when the API reports more records. It counts distinct employees with role `Car cleaner` and status `present`, grouped by their India calendar clock-in date, then writes one row per hub to `AttendanceMetrics.csv`. The default period is the seven completed India calendar dates from D-7 through D-1. The CSV contains the hub name, the `NUMBER_ OF_CAR_CLEANERS` metric name, and one column per date.
 
-`streamlit_app.py` displays the hub list in a `Raw` tab and L7D car cleaner metrics in a separate tab, each with a multi-select city filter.
+`streamlit_app.py` displays the hub list in a `Raw` tab and car cleaner metrics in a `Day` tab, each with a multi-select city filter.
 
 ## Setup
 

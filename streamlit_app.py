@@ -78,6 +78,7 @@ def render_attendance_metrics(
         help="Select one or more cities to filter the hubs. Clear the selection to show all hubs.",
         key="l7d_city_filter",
     )
+    st.subheader("Number of Car Cleaners")
     if selected_cities:
         metrics = metrics[metrics["City"].isin(selected_cities)]
     if metrics.empty:
@@ -143,7 +144,7 @@ def render_attendance_metrics(
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
 st.title("Cars24 Dashboard")
 
-raw_tab, attendance_tab = st.tabs(["Raw", "L7D"])
+raw_tab, day_tab = st.tabs(["Raw", "Day"])
 
 with raw_tab:
     if not CSV_PATH.exists():
@@ -206,12 +207,7 @@ with raw_tab:
                 st.caption(f"{len(visible_hubs)} of {len(hubs)} GS hubs")
                 st.dataframe(visible_hubs, hide_index=True, use_container_width=True)
 
-with attendance_tab:
-    st.subheader("Number of Car Cleaners")
-    st.caption(
-        "Last 7 days · distinct car cleaners with a present attendance record, grouped by "
-        "India calendar date of clock-in."
-    )
+with day_tab:
     if not ATTENDANCE_CSV_PATH.exists():
         st.info("No AttendanceMetrics.csv yet. Run `python3 PullAttendance.py` to fetch it.")
     else:
