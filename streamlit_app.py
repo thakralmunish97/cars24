@@ -106,10 +106,14 @@ def render_attendance_metrics(
         display_date_columns
     ].apply(pd.to_numeric, errors="coerce").fillna(0)
     average_column = "L7D Average"
+    if "L7D" in metrics.columns:
+        l7d_values = pd.to_numeric(metrics["L7D"], errors="coerce").fillna(0).round(1)
+    else:
+        l7d_values = display_metrics[display_date_columns].mean(axis=1).round(1)
     display_metrics.insert(
         2,
         average_column,
-        display_metrics[display_date_columns].mean(axis=1).round(1),
+        l7d_values,
     )
     trend_column = "Trend"
     y_max = max(
@@ -187,7 +191,12 @@ def render_vendor_day(
     averages["Vendor"] = (
         averages["Vendor"].fillna("").astype(str).str.strip().str.upper()
     )
-    averages["L7D Average"] = averages[date_columns].mean(axis=1).round(1)
+    if "L7D" in averages.columns:
+        averages["L7D Average"] = pd.to_numeric(
+            averages["L7D"], errors="coerce"
+        ).fillna(0).round(1)
+    else:
+        averages["L7D Average"] = averages[date_columns].mean(axis=1).round(1)
     average_by_vendor = averages.pivot_table(
         index="Hub Name", columns="Vendor", values="L7D Average", aggfunc="first"
     )

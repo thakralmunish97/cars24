@@ -202,7 +202,8 @@ def save_metrics(
         start_date + timedelta(days=offset)
         for offset in range((end_date - start_date).days + 1)
     ]
-    columns = ["Hub Name", "metric", "Vendor", *[day.isoformat() for day in days]]
+    date_columns = [day.isoformat() for day in days]
+    columns = ["Hub Name", "metric", "Vendor", "L7D", *date_columns]
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
@@ -249,12 +250,16 @@ def save_metrics(
                         "metric": CAR_CLEANER_METRIC,
                         "Vendor": vendor,
                     }
-                    row.update(
-                        {
-                            day.isoformat(): len(vendor_day_counts.get(day, set()))
-                            for day in days
-                        }
+                    day_values = {
+                        day.isoformat(): len(vendor_day_counts.get(day, set()))
+                        for day in days
+                    }
+                    row["L7D"] = round(
+                        sum(day_values[column] for column in date_columns[-7:])
+                        / max(len(date_columns[-7:]), 1),
+                        1,
                     )
+                    row.update(day_values)
                     writer.writerow(row)
         temporary_path.replace(output_path)
     finally:
