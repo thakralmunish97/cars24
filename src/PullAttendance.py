@@ -218,28 +218,6 @@ def save_metrics(
         ) as handle:
             temporary_path = Path(handle.name)
             writer = csv.DictWriter(handle, fieldnames=columns, lineterminator="\n")
-
-            def write_metric_row(
-                hub_name: str,
-                metric_name: str,
-                vendor_name: str,
-                values: dict[str, float | int],
-            ) -> None:
-                l7d_days = date_columns[-7:]
-                writer.writerow(
-                    {
-                        "Hub Name": hub_name,
-                        "metric": metric_name,
-                        "Vendor": vendor_name,
-                        "L7D": round(
-                            sum(float(values.get(column, 0)) for column in l7d_days)
-                            / max(len(l7d_days), 1),
-                            3 if metric_name == CAR_CLEANER_PERCENTAGE_METRIC else 1,
-                        ),
-                        **values,
-                    }
-                )
-
             writer.writeheader()
             for hub in hubs:
                 store_counts = counts.get(hub["Store ID"], {})
@@ -268,13 +246,22 @@ def save_metrics(
                     for vendor in all_vendors
                 )
                 for vendor, vendor_day_counts in rows:
+                    row: dict[str, object] = {
+                        "Hub Name": hub["Hub Name"],
+                        "metric": CAR_CLEANER_METRIC,
+                        "Vendor": vendor,
+                    }
                     day_values = {
                         day.isoformat(): len(vendor_day_counts.get(day, set()))
                         for day in days
                     }
-                    write_metric_row(
-                        hub["Hub Name"], CAR_CLEANER_METRIC, vendor, day_values
+                    row["L7D"] = round(
+                        sum(day_values[column] for column in date_columns[-7:])
+                        / max(len(date_columns[-7:]), 1),
+                        1,
                     )
+                    row.update(day_values)
+                    writer.writerow(row)
                     if vendor != "TOTAL":
                         percentage_values = {
                             day.isoformat(): round(
@@ -286,55 +273,21 @@ def save_metrics(
                             else 0.0
                             for day in days
                         }
-                        write_metric_row(
-                            hub["Hub Name"],
-                            CAR_CLEANER_PERCENTAGE_METRIC,
-                            vendor,
-                            percentage_values,
-                        )
-
-            all_hub_totals = {
-                day.isoformat(): sum(
-                    len(store_counts.get(day, set())) for store_counts in counts.values()
-                )
-                for day in days
-            }
-            write_metric_row("ALL", CAR_CLEANER_METRIC, "TOTAL", all_hub_totals)
-            all_vendor_codes = sorted(
-                {
-                    vendor
-                    for store_days in vendor_counts.values()
-                    for vendors_by_day in store_days.values()
-                    for vendor in vendors_by_day
-                }
-            )
-            for vendor in all_vendor_codes:
-                all_vendor_totals = {
-                    day.isoformat(): sum(
-                        len(store_days.get(day, {}).get(vendor, set()))
-                        for store_days in vendor_counts.values()
-                    )
-                    for day in days
-                }
-                write_metric_row(
-                    "ALL", CAR_CLEANER_METRIC, vendor, all_vendor_totals
-                )
-                all_percentages = {
-                    day.isoformat(): round(
-                        all_vendor_totals[day.isoformat()]
-                        / all_hub_totals[day.isoformat()],
-                        3,
-                    )
-                    if all_hub_totals[day.isoformat()]
-                    else 0.0
-                    for day in days
-                }
-                write_metric_row(
-                    "ALL",
-                    CAR_CLEANER_PERCENTAGE_METRIC,
-                    vendor,
-                    all_percentages,
-                )
+                        percentage_row: dict[str, object] = {
+                            "Hub Name": hub["Hub Name"],
+                            "metric": CAR_CLEANER_PERCENTAGE_METRIC,
+                            "Vendor": vendor,
+                            "L7D": round(
+                                sum(
+                                    percentage_values[column]
+                                    for column in date_columns[-7:]
+                                )
+                                / max(len(date_columns[-7:]), 1),
+                                3,
+                            ),
+                        }
+                        percentage_row.update(percentage_values)
+                        writer.writerow(percentage_row)
         temporary_path.replace(output_path)
     finally:
         if temporary_path and temporary_path.exists():
