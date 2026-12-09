@@ -266,9 +266,8 @@ def save_metrics(
                         percentage_values = {
                             day.isoformat(): round(
                                 len(vendor_day_counts.get(day, set()))
-                                / len(store_counts.get(day, set()))
-                                * 100,
-                                1,
+                                / len(store_counts.get(day, set())),
+                                3,
                             )
                             if store_counts.get(day)
                             else 0.0
@@ -284,7 +283,7 @@ def save_metrics(
                                     for column in date_columns[-7:]
                                 )
                                 / max(len(date_columns[-7:]), 1),
-                                1,
+                                3,
                             ),
                         }
                         percentage_row.update(percentage_values)

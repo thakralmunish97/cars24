@@ -268,8 +268,24 @@ def render_vendor_day(
 
     st.subheader("L7D Average by Hub and Vendor")
     st.caption(f"Average attendance across the latest {len(date_columns)} dates")
+    number_columns = [
+        column
+        for column in output.columns
+        if column[0] == "Number of Car Cleaners"
+    ]
+    percentage_columns = [
+        column
+        for column in output.columns
+        if column[0] == "Percentage of Car Cleaners"
+    ]
+    display_table = output.style.format(
+        {
+            **{column: "{:.1f}" for column in number_columns},
+            **{column: "{:.1%}" for column in percentage_columns},
+        }
+    )
     st.dataframe(
-        output,
+        display_table,
         hide_index=True,
         use_container_width=True,
     )
