@@ -172,10 +172,14 @@ def render_vendor_day(
         st.error("Vendors.csv must contain Vendor Code and Vendor Name columns.")
         return
     if "metric" in metrics.columns:
-        metrics = metrics[
-            metrics["metric"].fillna("").astype(str).str.upper()
-            == "NUMBER_OF_CAR_CLEANERS"
+        metric_names = metrics["metric"].fillna("").astype(str).str.upper()
+        count_metrics = metrics[metric_names == "NUMBER_OF_CAR_CLEANERS"].copy()
+        percentage_metrics = metrics[
+            metric_names == "PERCENTAGE_OF_CAR_CLEANERS"
         ].copy()
+    else:
+        count_metrics = metrics.copy()
+        percentage_metrics = metrics.iloc[0:0].copy()
 
     date_columns = sorted(
         [
@@ -189,60 +193,83 @@ def render_vendor_day(
         st.info("AttendanceMetrics.csv has no date columns to average.")
         return
 
-    averages = metrics[["Hub Name", "Vendor", *date_columns]].copy()
-    averages[date_columns] = averages[date_columns].apply(
-        pd.to_numeric, errors="coerce"
-    ).fillna(0)
-    averages["Vendor"] = (
-        averages["Vendor"].fillna("").astype(str).str.strip().str.upper()
-    )
-    if "L7D" in averages.columns:
-        averages["L7D Average"] = pd.to_numeric(
-            averages["L7D"], errors="coerce"
-        ).fillna(0).round(1)
-    else:
-        averages["L7D Average"] = averages[date_columns].mean(axis=1).round(1)
-    average_by_vendor = averages.pivot_table(
-        index="Hub Name", columns="Vendor", values="L7D Average", aggfunc="first"
-    )
+    def average_by_vendor(frame: pd.DataFrame) -> pd.DataFrame:
+        averages = frame[["Hub Name", "Vendor", *date_columns]].copy()
+        averages[date_columns] = averages[date_columns].apply(
+            pd.to_numeric, errors="coerce"
+        ).fillna(0)
+        averages["Vendor"] = (
+            averages["Vendor"].fillna("").astype(str).str.strip().str.upper()
+        )
+        if "L7D" in frame.columns:
+            averages["L7D Average"] = pd.to_numeric(
+                frame["L7D"], errors="coerce"
+            ).fillna(0).round(1).to_numpy()
+        else:
+            averages["L7D Average"] = averages[date_columns].mean(axis=1).round(1)
+        return averages.pivot_table(
+            index="Hub Name", columns="Vendor", values="L7D Average", aggfunc="first"
+        )
+
+    count_by_vendor = average_by_vendor(count_metrics)
+    percentage_by_vendor = average_by_vendor(percentage_metrics)
 
     vendor_names = {
         str(row["Vendor Code"]).strip().upper(): str(row["Vendor Name"]).strip()
         for _, row in vendors.iterrows()
     }
-    average_by_vendor = average_by_vendor.rename(
+    count_by_vendor = count_by_vendor.rename(
         columns=lambda code: "Total" if code == "TOTAL" else vendor_names.get(code, code)
     )
-    output = hubs[["City", "Hub Name"]].copy().merge(
-        average_by_vendor, how="left", left_on="Hub Name", right_index=True
+    percentage_by_vendor = percentage_by_vendor.rename(
+        columns=lambda code: vendor_names.get(code, code)
     )
 
-    fixed_order = ["Total", "HR One", "SSS"]
+    fixed_order = ["HR One", "SSS"]
     remaining_names = sorted(
         (
             set(vendor_names.values())
             | {
                 column
-                for column in average_by_vendor.columns
+                for column in count_by_vendor.columns
+                if column not in {"Total", *fixed_order}
+            }
+            | {
+                column
+                for column in percentage_by_vendor.columns
                 if column not in fixed_order
             }
         )
         - set(fixed_order)
     )
-    vendor_columns = [*fixed_order, *remaining_names]
-    for column in vendor_columns:
-        if column not in output.columns:
-            output[column] = 0.0
-        output[column] = (
-            pd.to_numeric(output[column], errors="coerce").fillna(0).round(1)
-        )
+    vendor_names_in_order = [*fixed_order, *remaining_names]
+    output_data: dict[tuple[str, str], object] = {
+        ("Location", "City"): hubs["City"].to_numpy(),
+        ("Location", "Hub Name"): hubs["Hub Name"].to_numpy(),
+    }
+    for vendor_name in ["Total", *vendor_names_in_order]:
+        source_column = count_by_vendor.get(vendor_name)
+        if source_column is None:
+            output_data[("Number of Car Cleaners", vendor_name)] = [0.0] * len(hubs)
+        else:
+            output_data[("Number of Car Cleaners", vendor_name)] = (
+                hubs["Hub Name"].map(source_column).fillna(0).round(1).to_numpy()
+            )
+    for vendor_name in vendor_names_in_order:
+        source_column = percentage_by_vendor.get(vendor_name)
+        if source_column is None:
+            output_data[("Percentage of Car Cleaners", vendor_name)] = [0.0] * len(hubs)
+        else:
+            output_data[("Percentage of Car Cleaners", vendor_name)] = (
+                hubs["Hub Name"].map(source_column).fillna(0).round(1).to_numpy()
+            )
+    output = pd.DataFrame(output_data)
+    output.columns = pd.MultiIndex.from_tuples(output.columns)
 
-    st.subheader("Number of Car Cleaners")
+    st.subheader("L7D Average by Hub and Vendor")
     st.caption(f"Average attendance across the latest {len(date_columns)} dates")
     st.dataframe(
-        output[["City", "Hub Name", *vendor_columns]].style.format(
-            {column: "{:.1f}" for column in vendor_columns}
-        ),
+        output,
         hide_index=True,
         use_container_width=True,
     )
