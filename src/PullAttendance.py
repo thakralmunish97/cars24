@@ -16,7 +16,8 @@ from dotenv import load_dotenv
 
 
 API_URL = "https://processflows.ai/api/attendance/records/"
-ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = PROJECT_ROOT / "data"
 PAGE_SIZE = 500
 LOCAL_TIMEZONE = ZoneInfo("Asia/Kolkata")
 CAR_CLEANER_METRIC = "NUMBER_ OF_CAR_CLEANERS"
@@ -201,7 +202,7 @@ def save_metrics(
 
 
 def main() -> None:
-    load_dotenv(ROOT / ".env")
+    load_dotenv(PROJECT_ROOT / ".env")
     parser = argparse.ArgumentParser(description=__doc__)
     default_start, default_end = default_date_range()
     parser.add_argument("--start-date", type=date.fromisoformat, default=default_start)
@@ -209,14 +210,14 @@ def main() -> None:
     parser.add_argument(
         "--hubs",
         type=Path,
-        default=ROOT / "GSHubs.csv",
-        help="Hub names and store IDs CSV (default: GSHubs.csv beside this script).",
+        default=DATA_DIR / "GSHubs.csv",
+        help="Hub names and store IDs CSV (default: data/GSHubs.csv).",
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=ROOT / "AttendanceMetrics.csv",
-        help="Output CSV path (default: AttendanceMetrics.csv beside this script).",
+        default=DATA_DIR / "AttendanceMetrics.csv",
+        help="Output CSV path (default: data/AttendanceMetrics.csv).",
     )
     args = parser.parse_args()
 

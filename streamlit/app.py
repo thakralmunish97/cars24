@@ -7,8 +7,10 @@ import streamlit as st
 from matplotlib.colors import LinearSegmentedColormap
 
 
-CSV_PATH = Path(__file__).with_name("GSHubs.csv")
-ATTENDANCE_CSV_PATH = Path(__file__).with_name("AttendanceMetrics.csv")
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = PROJECT_ROOT / "data"
+CSV_PATH = DATA_DIR / "GSHubs.csv"
+ATTENDANCE_CSV_PATH = DATA_DIR / "AttendanceMetrics.csv"
 ACCENT_BLUE = "#1976D2"
 RED_CMAP = LinearSegmentedColormap.from_list(
     "attendance_reds", ["#C62828", "#FDE0DD"]
@@ -209,7 +211,7 @@ with raw_tab:
 
 with day_tab:
     if not ATTENDANCE_CSV_PATH.exists():
-        st.info("No AttendanceMetrics.csv yet. Run `python3 PullAttendance.py` to fetch it.")
+        st.info("No AttendanceMetrics.csv yet. Run `python3 src/PullAttendance.py` to fetch it.")
     else:
         try:
             metrics = pd.read_csv(ATTENDANCE_CSV_PATH)

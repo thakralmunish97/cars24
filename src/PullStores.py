@@ -14,7 +14,8 @@ from dotenv import load_dotenv
 
 
 API_URL = "https://processflows.ai/api/manage-employees/options/"
-ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = PROJECT_ROOT / "data"
 
 
 def extract_city(hub_name: str) -> str:
@@ -80,7 +81,7 @@ def save_csv(stores: list[dict], output_path: Path) -> None:
 
 
 def main() -> None:
-    load_dotenv(ROOT / ".env")
+    load_dotenv(PROJECT_ROOT / ".env")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--source-json",
@@ -90,8 +91,8 @@ def main() -> None:
     parser.add_argument(
         "--output",
         type=Path,
-        default=ROOT / "GSHubs.csv",
-        help="CSV path to write (default: GSHubs.csv beside this script).",
+        default=DATA_DIR / "GSHubs.csv",
+        help="CSV path to write (default: data/GSHubs.csv).",
     )
     args = parser.parse_args()
 
