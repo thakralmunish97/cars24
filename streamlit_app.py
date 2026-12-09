@@ -171,6 +171,11 @@ def render_vendor_day(
     if not {"Vendor Code", "Vendor Name"}.issubset(vendors.columns):
         st.error("Vendors.csv must contain Vendor Code and Vendor Name columns.")
         return
+    if "metric" in metrics.columns:
+        metrics = metrics[
+            metrics["metric"].fillna("").astype(str).str.upper()
+            == "NUMBER_OF_CAR_CLEANERS"
+        ].copy()
 
     date_columns = sorted(
         [
