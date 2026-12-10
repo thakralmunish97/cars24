@@ -488,7 +488,7 @@ def render_vendor_day(
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
 st.title("Cars24 Dashboard")
 
-raw_tab, day_tab, vendor_day_tab = st.tabs(["Raw", "Day", "Vendor x Day"])
+raw_tab, day_tab, vendor_day_tab = st.tabs(["Raw", "Hub x Day", "Hub x Vendor"])
 
 with raw_tab:
     if not CSV_PATH.exists():
