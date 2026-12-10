@@ -219,7 +219,6 @@ def render_attendance_metrics(
         [make_comparison_svg(values, y_max) for values in trend_values],
     )
 
-    st.caption(f"{len(display_metrics)} of {len(city_by_hub)} hubs")
     styled_metrics = display_metrics.style.background_gradient(
         cmap=RED_CMAP, axis=1, subset=display_date_columns
     ).format(
@@ -468,7 +467,6 @@ def render_vendor_day(
             else 0.0
         )
 
-    st.markdown("**Column Totals**")
     count_cards = [
         ("Total", f"{cleaner_totals.get('Total', 0.0):.1f}")
     ] + [
