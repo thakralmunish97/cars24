@@ -136,6 +136,10 @@ def render_totals_band(groups: list[tuple[str, list[tuple[str, str]]]]) -> None:
     )
 
 
+def clear_dependent_filter(filter_key: str) -> None:
+    st.session_state[filter_key] = []
+
+
 def render_attendance_metrics(
     metrics: pd.DataFrame, city_by_hub: dict[str, str]
 ) -> None:
@@ -162,10 +166,23 @@ def render_attendance_metrics(
         placeholder="All cities",
         help="Select one or more cities to filter the hubs. Clear the selection to show all hubs.",
         key="l7d_city_filter",
+        on_change=clear_dependent_filter,
+        args=("l7d_hub_filter",),
     )
-    st.subheader("Number of Car Cleaners")
     if selected_cities:
         metrics = metrics[metrics["City"].isin(selected_cities)]
+    hub_options = sorted(metrics["Hub Name"].dropna().astype(str).unique())
+    selected_hubs = st.multiselect(
+        "Hub",
+        options=hub_options,
+        default=[],
+        placeholder="All hubs",
+        help="Select one or more hubs. Clear the selection to show all hubs in the selected cities.",
+        key="l7d_hub_filter",
+    )
+    if selected_hubs:
+        metrics = metrics[metrics["Hub Name"].isin(selected_hubs)]
+    st.subheader("Number of Car Cleaners")
     if metrics.empty:
         st.info("No hub metrics match the selected cities.")
         return
@@ -258,6 +275,39 @@ def render_vendor_day(
     if not {"Vendor Code", "Vendor Name"}.issubset(vendors.columns):
         st.error("Vendors.csv must contain Vendor Code and Vendor Name columns.")
         return
+
+    hubs = hubs.copy()
+    hubs["City"] = hubs["City"].fillna("").astype(str).str.strip()
+    hubs["Hub Name"] = hubs["Hub Name"].fillna("").astype(str).str.strip()
+    city_options = sorted(city for city in hubs["City"].unique() if city)
+    selected_cities = st.multiselect(
+        "City",
+        options=city_options,
+        default=[],
+        placeholder="All cities",
+        help="Select one or more cities to filter the hubs. Clear the selection to show all hubs.",
+        key="vendor_day_city_filter",
+        on_change=clear_dependent_filter,
+        args=("vendor_day_hub_filter",),
+    )
+    if selected_cities:
+        hubs = hubs[hubs["City"].isin(selected_cities)]
+    hub_options = sorted(hub for hub in hubs["Hub Name"].unique() if hub)
+    selected_hubs = st.multiselect(
+        "Hub",
+        options=hub_options,
+        default=[],
+        placeholder="All hubs",
+        help="Select one or more hubs within the selected cities. Clear the selection to show all matching hubs.",
+        key="vendor_day_hub_filter",
+    )
+    if selected_hubs:
+        hubs = hubs[hubs["Hub Name"].isin(selected_hubs)]
+    if hubs.empty:
+        st.info("No hubs match the selected filters.")
+        return
+    metrics = metrics[metrics["Hub Name"].isin(hubs["Hub Name"])]
+
     if "metric" in metrics.columns:
         metric_names = metrics["metric"].fillna("").astype(str).str.upper()
         count_metrics = metrics[metric_names == "NUMBER_OF_CAR_CLEANERS"].copy()
@@ -462,24 +512,39 @@ with raw_tab:
                     """
                     <style>
                     .st-key-city_filter label p,
-                    .st-key-l7d_city_filter label p {
+                    .st-key-l7d_city_filter label p,
+                    .st-key-l7d_hub_filter label p,
+                    .st-key-vendor_day_city_filter label p,
+                    .st-key-vendor_day_hub_filter label p {
                         color: #1565C0 !important;
                     }
                     .st-key-city_filter [data-baseweb="select"] > div,
-                    .st-key-l7d_city_filter [data-baseweb="select"] > div {
+                    .st-key-l7d_city_filter [data-baseweb="select"] > div,
+                    .st-key-l7d_hub_filter [data-baseweb="select"] > div,
+                    .st-key-vendor_day_city_filter [data-baseweb="select"] > div,
+                    .st-key-vendor_day_hub_filter [data-baseweb="select"] > div {
                         border-color: #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="select"]:focus-within > div,
-                    .st-key-l7d_city_filter [data-baseweb="select"]:focus-within > div {
+                    .st-key-l7d_city_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-l7d_hub_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-vendor_day_city_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-vendor_day_hub_filter [data-baseweb="select"]:focus-within > div {
                         border-color: #1976D2 !important;
                         box-shadow: 0 0 0 1px #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="tag"],
-                    .st-key-l7d_city_filter [data-baseweb="tag"] {
+                    .st-key-l7d_city_filter [data-baseweb="tag"],
+                    .st-key-l7d_hub_filter [data-baseweb="tag"],
+                    .st-key-vendor_day_city_filter [data-baseweb="tag"],
+                    .st-key-vendor_day_hub_filter [data-baseweb="tag"] {
                         background-color: #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="tag"] *,
-                    .st-key-l7d_city_filter [data-baseweb="tag"] * {
+                    .st-key-l7d_city_filter [data-baseweb="tag"] *,
+                    .st-key-l7d_hub_filter [data-baseweb="tag"] *,
+                    .st-key-vendor_day_city_filter [data-baseweb="tag"] *,
+                    .st-key-vendor_day_hub_filter [data-baseweb="tag"] * {
                         color: #FFFFFF !important;
                     }
                     </style>
