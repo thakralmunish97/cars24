@@ -187,7 +187,9 @@ def render_attendance_metrics(
         st.info("No hub metrics match the selected cities.")
         return
 
-    date_columns = [column for column in metrics.columns if is_date_column(column)]
+    date_columns = sorted(
+        column for column in metrics.columns if is_date_column(column)
+    )[-7:]
     date_labels = {column: format_date_header(column) for column in date_columns}
     display_date_columns = [date_labels[column] for column in date_columns]
     display_metrics = metrics[["City", "Hub Name", *date_columns]].copy().rename(

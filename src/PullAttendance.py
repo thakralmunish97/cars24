@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Fetch and summarize the last seven days of car cleaner attendance."""
+"""Fetch and summarize car cleaner attendance, pulling only dates not already saved."""
 
 from __future__ import annotations
 
 import argparse
+import calendar
 import csv
 import os
 import tempfile
@@ -12,6 +13,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from dotenv import load_dotenv
 
 
@@ -22,11 +25,42 @@ PAGE_SIZE = 500
 LOCAL_TIMEZONE = ZoneInfo("Asia/Kolkata")
 CAR_CLEANER_METRIC = "NUMBER_OF_CAR_CLEANERS"
 CAR_CLEANER_PERCENTAGE_METRIC = "PERCENTAGE_OF_CAR_CLEANERS"
+TOTAL_VENDOR = "TOTAL"
+HISTORY_MONTHS = 6
+L7D_DAYS = 7
+# Longest date range asked for in one API request; long ranges time out.
+FETCH_CHUNK_DAYS = 31
+
+# Daily distinct car cleaner counts: store ID -> day -> vendor (or TOTAL) -> count.
+DayCounts = dict[str, dict[date, dict[str, int]]]
+
+
+def subtract_months(day: date, months: int) -> date:
+    month_index = day.year * 12 + day.month - 1 - months
+    year, month = divmod(month_index, 12)
+    month += 1
+    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
 
 
 def default_date_range() -> tuple[date, date]:
+    """Return the last HISTORY_MONTHS months of completed India calendar dates."""
     end_date = datetime.now(LOCAL_TIMEZONE).date() - timedelta(days=1)
-    return end_date - timedelta(days=6), end_date
+    return subtract_months(end_date, HISTORY_MONTHS) + timedelta(days=1), end_date
+
+
+def date_runs(days: set[date], max_days: int) -> list[tuple[date, date]]:
+    """Group dates into contiguous (start, end) ranges of at most max_days."""
+    runs: list[tuple[date, date]] = []
+    for day in sorted(days):
+        if (
+            runs
+            and day == runs[-1][1] + timedelta(days=1)
+            and (day - runs[-1][0]).days < max_days
+        ):
+            runs[-1] = (runs[-1][0], day)
+        else:
+            runs.append((day, day))
+    return runs
 
 
 def read_hubs(path: Path) -> list[dict[str, str]]:
@@ -165,14 +199,11 @@ def vendor_name(record: dict) -> str | None:
     return None
 
 
-def add_cleaner_attendance(
-    counts: dict[str, dict[date, set[str]]],
-    vendor_counts: dict[str, dict[date, dict[str, set[str]]]],
-    store_id: str,
-    records: list[dict],
-    start_date: date,
-    end_date: date,
-) -> None:
+def count_cleaners(
+    records: list[dict], start_date: date, end_date: date
+) -> dict[date, dict[str, int]]:
+    """Count distinct present car cleaners per day, in total and per vendor."""
+    people: dict[date, dict[str, set[str]]] = {}
     for record in records:
         role = str(record.get("employee_role") or "").strip().casefold()
         status = str(record.get("attendance_status") or "").strip().casefold()
@@ -183,28 +214,98 @@ def add_cleaner_attendance(
         person = employee_key(record)
         if day is None or person is None or not start_date <= day <= end_date:
             continue
-        counts.setdefault(store_id, {}).setdefault(day, set()).add(person)
+        day_people = people.setdefault(day, {})
+        day_people.setdefault(TOTAL_VENDOR, set()).add(person)
         vendor = vendor_name(record)
-        if vendor:
-            vendor_counts.setdefault(store_id, {}).setdefault(day, {}).setdefault(
-                vendor, set()
-            ).add(person)
+        if vendor and vendor != TOTAL_VENDOR:
+            day_people.setdefault(vendor, set()).add(person)
+
+    return {
+        day: {vendor: len(persons) for vendor, persons in vendors.items()}
+        for day, vendors in people.items()
+    }
+
+
+def load_saved_counts(
+    path: Path, hubs: list[dict[str, str]]
+) -> tuple[DayCounts, dict[str, set[date]]]:
+    """Read counts already in the metrics CSV.
+
+    Returns the counts and, per store ID, the dates the CSV already covers. Only
+    count rows are read; percentages and L7D are recomputed when saving.
+    """
+    counts: DayCounts = {}
+    saved_days: dict[str, set[date]] = {}
+    if not path.exists():
+        return counts, saved_days
+
+    store_ids_by_name: dict[str, list[str]] = {}
+    for hub in hubs:
+        store_ids_by_name.setdefault(hub["Hub Name"], []).append(hub["Store ID"])
+
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle)
+        date_columns: dict[str, date] = {}
+        for column in reader.fieldnames or []:
+            try:
+                date_columns[column] = date.fromisoformat(column)
+            except ValueError:
+                continue
+        if not {"Hub Name", "metric", "Vendor"}.issubset(reader.fieldnames or []):
+            print(f"{path} has an unexpected layout; ignoring it and pulling everything.")
+            return {}, {}
+
+        for row in reader:
+            if row.get("metric") != CAR_CLEANER_METRIC:
+                continue
+            store_ids = store_ids_by_name.get((row.get("Hub Name") or "").strip(), [])
+            # A hub name shared by several store IDs cannot be matched safely.
+            if len(store_ids) != 1:
+                continue
+            store_id = store_ids[0]
+            vendor = (row.get("Vendor") or "").strip()
+            if not vendor:
+                continue
+            day_values: dict[date, int] = {}
+            try:
+                for column, day in date_columns.items():
+                    value = (row.get(column) or "").strip()
+                    if value:
+                        day_values[day] = int(float(value))
+            except ValueError:
+                continue
+            store_counts = counts.setdefault(store_id, {})
+            for day, value in day_values.items():
+                if value:
+                    store_counts.setdefault(day, {})[vendor] = value
+            if vendor == TOTAL_VENDOR:
+                saved_days[store_id] = set(day_values)
+
+    # Vendor values without a TOTAL row are not trustworthy; drop those stores.
+    for store_id in set(counts) - set(saved_days):
+        del counts[store_id]
+    return counts, saved_days
 
 
 def save_metrics(
     hubs: list[dict[str, str]],
-    counts: dict[str, dict[date, set[str]]],
-    vendor_counts: dict[str, dict[date, dict[str, set[str]]]],
+    counts: DayCounts,
+    covered: dict[str, set[date]],
     start_date: date,
     end_date: date,
     output_path: Path,
 ) -> None:
+    """Write the metrics CSV.
+
+    Dates a hub has not been pulled for yet are left blank, so the next run
+    knows to pull them (this lets an interrupted backfill resume).
+    """
     days = [
         start_date + timedelta(days=offset)
         for offset in range((end_date - start_date).days + 1)
     ]
-    date_columns = [day.isoformat() for day in days]
-    columns = ["Hub Name", "metric", "Vendor", "L7D", *date_columns]
+    l7d_days = days[-L7D_DAYS:]
+    columns = ["Hub Name", "metric", "Vendor", "L7D", *(day.isoformat() for day in days)]
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
@@ -221,77 +322,65 @@ def save_metrics(
             writer.writeheader()
             for hub in hubs:
                 store_counts = counts.get(hub["Store ID"], {})
-                rows: list[tuple[str, dict[date, set[str]]]] = [
-                    ("TOTAL", store_counts)
-                ]
-                all_vendors = sorted(
+                store_covered = covered.get(hub["Store ID"], set())
+
+                def value(day: date, vendor: str) -> int:
+                    return store_counts.get(day, {}).get(vendor, 0)
+
+                vendors = sorted(
                     {
                         vendor
-                        for day_vendors in vendor_counts.get(
-                            hub["Store ID"], {}
-                        ).values()
-                        for vendor in day_vendors
+                        for day in days
+                        for vendor in store_counts.get(day, {})
+                        if vendor != TOTAL_VENDOR
                     }
                 )
-                rows.extend(
-                    (
-                        vendor,
-                        {
-                            day: vendor_counts.get(hub["Store ID"], {})
-                            .get(day, {})
-                            .get(vendor, set())
-                            for day in days
-                        },
-                    )
-                    for vendor in all_vendors
-                )
-                for vendor, vendor_day_counts in rows:
+                for vendor in [TOTAL_VENDOR, *vendors]:
                     row: dict[str, object] = {
                         "Hub Name": hub["Hub Name"],
                         "metric": CAR_CLEANER_METRIC,
                         "Vendor": vendor,
+                        "L7D": round(
+                            sum(value(day, vendor) for day in l7d_days)
+                            / max(len(l7d_days), 1),
+                            1,
+                        ),
                     }
-                    day_values = {
-                        day.isoformat(): len(vendor_day_counts.get(day, set()))
-                        for day in days
-                    }
-                    row["L7D"] = round(
-                        sum(day_values[column] for column in date_columns[-7:])
-                        / max(len(date_columns[-7:]), 1),
-                        1,
-                    )
-                    row.update(day_values)
-                    writer.writerow(row)
-                    if vendor != "TOTAL":
-                        l7d_days = date_columns[-7:]
-                        l7d_vendor_total = sum(
-                            len(vendor_day_counts.get(date.fromisoformat(day), set()))
-                            for day in l7d_days
-                        )
-                        l7d_hub_total = sum(
-                            len(store_counts.get(date.fromisoformat(day), set()))
-                            for day in l7d_days
-                        )
-                        percentage_values = {
-                            day.isoformat(): round(
-                                len(vendor_day_counts.get(day, set()))
-                                / len(store_counts.get(day, set())),
-                                3,
-                            )
-                            if store_counts.get(day)
-                            else 0.0
+                    row.update(
+                        {
+                            day.isoformat(): value(day, vendor)
+                            if day in store_covered
+                            else ""
                             for day in days
                         }
-                        percentage_row: dict[str, object] = {
-                            "Hub Name": hub["Hub Name"],
-                            "metric": CAR_CLEANER_PERCENTAGE_METRIC,
-                            "Vendor": vendor,
-                            "L7D": round(l7d_vendor_total / l7d_hub_total, 3)
-                            if l7d_hub_total
-                            else 0.0,
+                    )
+                    writer.writerow(row)
+                    if vendor == TOTAL_VENDOR:
+                        continue
+
+                    l7d_vendor_total = sum(value(day, vendor) for day in l7d_days)
+                    l7d_hub_total = sum(value(day, TOTAL_VENDOR) for day in l7d_days)
+                    percentage_row: dict[str, object] = {
+                        "Hub Name": hub["Hub Name"],
+                        "metric": CAR_CLEANER_PERCENTAGE_METRIC,
+                        "Vendor": vendor,
+                        "L7D": round(l7d_vendor_total / l7d_hub_total, 3)
+                        if l7d_hub_total
+                        else 0.0,
+                    }
+                    percentage_row.update(
+                        {
+                            day.isoformat(): round(
+                                value(day, vendor) / value(day, TOTAL_VENDOR), 3
+                            )
+                            if value(day, TOTAL_VENDOR)
+                            else 0.0
+                            if day in store_covered
+                            else ""
+                            for day in days
                         }
-                        percentage_row.update(percentage_values)
-                        writer.writerow(percentage_row)
+                    )
+                    writer.writerow(percentage_row)
         temporary_path.replace(output_path)
     finally:
         if temporary_path and temporary_path.exists():
@@ -302,8 +391,18 @@ def main() -> None:
     load_dotenv(PROJECT_ROOT / ".env")
     parser = argparse.ArgumentParser(description=__doc__)
     default_start, default_end = default_date_range()
-    parser.add_argument("--start-date", type=date.fromisoformat, default=default_start)
-    parser.add_argument("--end-date", type=date.fromisoformat, default=default_end)
+    parser.add_argument(
+        "--start-date",
+        type=date.fromisoformat,
+        default=default_start,
+        help=f"First date to keep (default: {HISTORY_MONTHS} months before --end-date).",
+    )
+    parser.add_argument(
+        "--end-date",
+        type=date.fromisoformat,
+        default=default_end,
+        help="Last date to keep (default: yesterday in India time).",
+    )
     parser.add_argument(
         "--hubs",
         type=Path,
@@ -316,37 +415,100 @@ def main() -> None:
         default=DATA_DIR / "AttendanceMetrics.csv",
         help="Output CSV path (default: data/AttendanceMetrics.csv).",
     )
+    parser.add_argument(
+        "--refresh-days",
+        type=int,
+        default=0,
+        help="Also re-pull this many most recent dates even if already saved "
+        "(default: 0).",
+    )
+    parser.add_argument(
+        "--full-refresh",
+        action="store_true",
+        help="Ignore the saved CSV and pull every date in the range again.",
+    )
     args = parser.parse_args()
 
     if args.start_date > args.end_date:
         parser.error("--start-date must be on or before --end-date")
-
-    cookie = os.environ.get("PROCESSFLOWS_COOKIE", "").strip()
-    if not cookie:
-        raise RuntimeError("Set PROCESSFLOWS_COOKIE in .env or the environment.")
+    if args.refresh_days < 0:
+        parser.error("--refresh-days must not be negative")
 
     hubs = read_hubs(args.hubs)
-    counts: dict[str, dict[date, set[str]]] = {}
-    vendor_counts: dict[str, dict[date, dict[str, set[str]]]] = {}
-    with requests.Session() as session:
-        session.headers.update({"Accept": "application/json", "Cookie": cookie})
-        for index, hub in enumerate(hubs, start=1):
-            records = fetch_store_records(
-                session, hub["Store ID"], args.start_date, args.end_date
-            )
-            add_cleaner_attendance(
-                counts,
-                vendor_counts,
-                hub["Store ID"],
-                records,
-                args.start_date,
-                args.end_date,
-            )
-            print(f"Processed attendance ({index}/{len(hubs)} hubs)")
+    if args.full_refresh:
+        counts: DayCounts = {}
+        saved_days: dict[str, set[date]] = {}
+    else:
+        counts, saved_days = load_saved_counts(args.output, hubs)
+    covered = {store_id: set(days) for store_id, days in saved_days.items()}
 
-    save_metrics(
-        hubs, counts, vendor_counts, args.start_date, args.end_date, args.output
-    )
+    def save() -> None:
+        save_metrics(
+            hubs, counts, covered, args.start_date, args.end_date, args.output
+        )
+
+    window = {
+        args.start_date + timedelta(days=offset)
+        for offset in range((args.end_date - args.start_date).days + 1)
+    }
+    refresh = set(sorted(window)[-args.refresh_days :]) if args.refresh_days else set()
+    needed = {
+        hub["Store ID"]: (window - saved_days.get(hub["Store ID"], set())) | refresh
+        for hub in hubs
+    }
+
+    if any(needed.values()):
+        cookie = os.environ.get("PROCESSFLOWS_COOKIE", "").strip()
+        if not cookie:
+            raise RuntimeError("Set PROCESSFLOWS_COOKIE in .env or the environment.")
+        with requests.Session() as session:
+            session.headers.update({"Accept": "application/json", "Cookie": cookie})
+            retries = Retry(
+                total=4,
+                backoff_factor=5,
+                status_forcelist=(429, 500, 502, 503, 504),
+                allowed_methods=("GET",),
+            )
+            session.mount("https://", HTTPAdapter(max_retries=retries))
+            for index, hub in enumerate(hubs, start=1):
+                store_id = hub["Store ID"]
+                if not needed[store_id]:
+                    print(f"Up to date ({index}/{len(hubs)} hubs): {hub['Hub Name']}")
+                    continue
+                store_counts = counts.setdefault(store_id, {})
+                store_covered = covered.setdefault(store_id, set())
+                try:
+                    for run_start, run_end in date_runs(
+                        needed[store_id], FETCH_CHUNK_DAYS
+                    ):
+                        records = fetch_store_records(
+                            session, store_id, run_start, run_end
+                        )
+                        fresh = count_cleaners(records, run_start, run_end)
+                        day = run_start
+                        while day <= run_end:
+                            if day in fresh:
+                                store_counts[day] = fresh[day]
+                            else:
+                                store_counts.pop(day, None)
+                            store_covered.add(day)
+                            day += timedelta(days=1)
+                except Exception:
+                    save()
+                    print(
+                        f"Stopped at {hub['Hub Name']}. Progress so far is saved to "
+                        f"{args.output}; run the script again to continue."
+                    )
+                    raise
+                save()
+                print(
+                    f"Pulled {len(needed[store_id])} date(s) "
+                    f"({index}/{len(hubs)} hubs): {hub['Hub Name']}"
+                )
+    else:
+        print("Every hub already has all dates in the range; nothing to pull.")
+
+    save()
     print(
         f"Saved car cleaner attendance metrics for {len(hubs)} hubs, "
         f"{args.start_date} through {args.end_date}, to {args.output.resolve()}"
