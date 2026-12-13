@@ -140,6 +140,52 @@ def clear_dependent_filter(filter_key: str) -> None:
     st.session_state[filter_key] = []
 
 
+DEFAULT_DAYS = 7
+
+
+def select_date_columns(columns: list[str], key_prefix: str) -> list[str] | None:
+    """Show start and end date filters and return the date columns between them.
+
+    Defaults to the last DEFAULT_DAYS dates. Returns None when the range is invalid.
+    """
+    available = sorted(date.fromisoformat(column) for column in columns)
+    if not available:
+        return []
+    first, last = available[0], available[-1]
+    default_start = available[-DEFAULT_DAYS:][0]
+    start_column, end_column = st.columns(2)
+    with start_column:
+        start_date = st.date_input(
+            "Start date",
+            value=default_start,
+            min_value=first,
+            max_value=last,
+            format="DD/MM/YYYY",
+            help=f"First date to include. Data is available from {first:%d %b %Y}.",
+            key=f"{key_prefix}_start_date",
+        )
+    with end_column:
+        end_date = st.date_input(
+            "End date",
+            value=last,
+            min_value=first,
+            max_value=last,
+            format="DD/MM/YYYY",
+            help=f"Last date to include. Data is available up to {last:%d %b %Y}.",
+            key=f"{key_prefix}_end_date",
+        )
+    if start_date > end_date:
+        st.error("Start date must be on or before the end date.")
+        return None
+    return [day.isoformat() for day in available if start_date <= day <= end_date]
+
+
+def average_label(selected: list[str], all_columns: list[str]) -> str:
+    if selected == sorted(all_columns)[-DEFAULT_DAYS:] and len(selected) == DEFAULT_DAYS:
+        return "L7D Average"
+    return f"{len(selected)}-Day Average" if len(selected) != 1 else "Average"
+
+
 def render_attendance_metrics(
     metrics: pd.DataFrame, city_by_hub: dict[str, str]
 ) -> None:
@@ -182,14 +228,17 @@ def render_attendance_metrics(
     )
     if selected_hubs:
         metrics = metrics[metrics["Hub Name"].isin(selected_hubs)]
+    all_date_columns = [column for column in metrics.columns if is_date_column(column)]
+    date_columns = select_date_columns(all_date_columns, "l7d")
+    if date_columns is None:
+        return
     st.subheader("Number of Car Cleaners")
     if metrics.empty:
         st.info("No hub metrics match the selected cities.")
         return
-
-    date_columns = sorted(
-        column for column in metrics.columns if is_date_column(column)
-    )[-7:]
+    if not date_columns:
+        st.info("AttendanceMetrics.csv has no dates to show.")
+        return
     date_labels = {column: format_date_header(column) for column in date_columns}
     display_date_columns = [date_labels[column] for column in date_columns]
     display_metrics = metrics[["City", "Hub Name", *date_columns]].copy().rename(
@@ -198,15 +247,11 @@ def render_attendance_metrics(
     display_metrics[display_date_columns] = display_metrics[
         display_date_columns
     ].apply(pd.to_numeric, errors="coerce").fillna(0)
-    average_column = "L7D Average"
-    if "L7D" in metrics.columns:
-        l7d_values = pd.to_numeric(metrics["L7D"], errors="coerce").fillna(0).round(1)
-    else:
-        l7d_values = display_metrics[display_date_columns].mean(axis=1).round(1)
+    average_column = average_label(date_columns, all_date_columns)
     display_metrics.insert(
         2,
         average_column,
-        l7d_values,
+        display_metrics[display_date_columns].mean(axis=1).round(1),
     )
     trend_column = "Trend"
     y_max = max(
@@ -246,7 +291,8 @@ def render_attendance_metrics(
             comparison_column: st.column_config.ImageColumn(
                 "Comparison with Average",
                 width=160,
-                help="Blue line shows daily counts; dotted line shows the 7-day mean.",
+                help="Blue line shows daily counts; dotted line shows the mean "
+                "for the selected dates.",
             ),
         },
     )
@@ -305,63 +351,48 @@ def render_vendor_day(
     )
     if selected_hubs:
         hubs = hubs[hubs["Hub Name"].isin(selected_hubs)]
+    all_date_columns = [column for column in metrics.columns if is_date_column(column)]
+    date_columns = select_date_columns(all_date_columns, "vendor_day")
+    if date_columns is None:
+        return
     if hubs.empty:
         st.info("No hubs match the selected filters.")
+        return
+    if not date_columns:
+        st.info("AttendanceMetrics.csv has no date columns to average.")
         return
     metrics = metrics[metrics["Hub Name"].isin(hubs["Hub Name"])]
 
     if "metric" in metrics.columns:
         metric_names = metrics["metric"].fillna("").astype(str).str.upper()
         count_metrics = metrics[metric_names == "NUMBER_OF_CAR_CLEANERS"].copy()
-        percentage_metrics = metrics[
-            metric_names == "PERCENTAGE_OF_CAR_CLEANERS"
-        ].copy()
     else:
         count_metrics = metrics.copy()
-        percentage_metrics = metrics.iloc[0:0].copy()
 
-    date_columns = sorted(
-        [
-            column
-            for column in metrics.columns
-            if column not in {"Hub Name", "metric", "Vendor"}
-            and pd.notna(pd.to_datetime(column, format="%Y-%m-%d", errors="coerce"))
-        ]
-    )[-7:]
-    if not date_columns:
-        st.info("AttendanceMetrics.csv has no date columns to average.")
-        return
-
-    def average_by_vendor(frame: pd.DataFrame) -> pd.DataFrame:
-        averages = frame[["Hub Name", "Vendor", *date_columns]].copy()
-        averages[date_columns] = averages[date_columns].apply(
-            pd.to_numeric, errors="coerce"
-        ).fillna(0)
-        averages["Vendor"] = (
-            averages["Vendor"].fillna("").astype(str).str.strip().str.upper()
+    # Averages over the selected dates: counts are the daily mean, and a
+    # vendor's share is its cleaner-days divided by the hub's total
+    # cleaner-days (the same way the pull script computes L7D).
+    counts = count_metrics[["Hub Name", "Vendor", *date_columns]].copy()
+    counts[date_columns] = counts[date_columns].apply(
+        pd.to_numeric, errors="coerce"
+    ).fillna(0)
+    counts = counts.copy()
+    counts["Vendor"] = counts["Vendor"].fillna("").astype(str).str.strip().str.upper()
+    counts["Average"] = counts[date_columns].mean(axis=1)
+    counts["Days"] = counts[date_columns].sum(axis=1)
+    count_by_vendor = counts.pivot_table(
+        index="Hub Name", columns="Vendor", values="Average", aggfunc="sum"
+    ).round(1)
+    cleaner_days = counts.pivot_table(
+        index="Hub Name", columns="Vendor", values="Days", aggfunc="sum"
+    )
+    if "TOTAL" in cleaner_days.columns:
+        hub_days = cleaner_days.pop("TOTAL")
+        percentage_by_vendor = (
+            cleaner_days.div(hub_days.where(hub_days > 0), axis=0).fillna(0).round(3)
         )
-        metric_precision = (
-            3
-            if "metric" in frame.columns
-            and frame["metric"].fillna("").astype(str).str.upper().eq(
-                "PERCENTAGE_OF_CAR_CLEANERS"
-            ).any()
-            else 1
-        )
-        if "L7D" in frame.columns:
-            averages["L7D Average"] = pd.to_numeric(
-                frame["L7D"], errors="coerce"
-            ).fillna(0).round(metric_precision).to_numpy()
-        else:
-            averages["L7D Average"] = averages[date_columns].mean(axis=1).round(
-                metric_precision
-            )
-        return averages.pivot_table(
-            index="Hub Name", columns="Vendor", values="L7D Average", aggfunc="first"
-        )
-
-    count_by_vendor = average_by_vendor(count_metrics)
-    percentage_by_vendor = average_by_vendor(percentage_metrics)
+    else:
+        percentage_by_vendor = cleaner_days.iloc[:, 0:0]
 
     vendor_names = {
         str(row["Vendor Code"]).strip().upper(): str(row["Vendor Name"]).strip()
@@ -416,6 +447,10 @@ def render_vendor_day(
     output.columns = pd.MultiIndex.from_tuples(output.columns)
 
     st.subheader("Number of Car Cleaners")
+    st.caption(
+        f"Daily averages for {format_date_header(date_columns[0])} to "
+        f"{format_date_header(date_columns[-1])} ({len(date_columns)} days)"
+    )
     number_columns = [
         column
         for column in output.columns
@@ -517,8 +552,18 @@ with raw_tab:
                     .st-key-l7d_city_filter label p,
                     .st-key-l7d_hub_filter label p,
                     .st-key-vendor_day_city_filter label p,
-                    .st-key-vendor_day_hub_filter label p {
+                    .st-key-vendor_day_hub_filter label p,
+                    .st-key-l7d_start_date label p,
+                    .st-key-l7d_end_date label p,
+                    .st-key-vendor_day_start_date label p,
+                    .st-key-vendor_day_end_date label p {
                         color: #1565C0 !important;
+                    }
+                    .st-key-l7d_start_date [data-baseweb="input"],
+                    .st-key-l7d_end_date [data-baseweb="input"],
+                    .st-key-vendor_day_start_date [data-baseweb="input"],
+                    .st-key-vendor_day_end_date [data-baseweb="input"] {
+                        border-color: #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="select"] > div,
                     .st-key-l7d_city_filter [data-baseweb="select"] > div,
