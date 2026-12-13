@@ -26,6 +26,9 @@ LOCAL_TIMEZONE = ZoneInfo("Asia/Kolkata")
 CAR_CLEANER_METRIC = "NUMBER_OF_CAR_CLEANERS"
 CAR_CLEANER_PERCENTAGE_METRIC = "PERCENTAGE_OF_CAR_CLEANERS"
 TOTAL_VENDOR = "TOTAL"
+UNKNOWN_VENDOR = "UNKNOWN"
+# Placeholder vendor values in ProcessFlows that are counted as UNKNOWN.
+PLACEHOLDER_VENDORS = {"VENDOR", "N/A", "OTHER"}
 HISTORY_MONTHS = 6
 L7D_DAYS = 7
 # Longest date range asked for in one API request; long ranges time out.
@@ -149,6 +152,11 @@ def fetch_store_records(
             break
         page += 1
 
+    if isinstance(total, int) and len(records) < total:
+        print(
+            f"Warning: store {store_id}, {start_date} to {end_date}: the API "
+            f"reported {total} records but {len(records)} were received."
+        )
     return records
 
 
@@ -195,7 +203,7 @@ def vendor_name(record: dict) -> str | None:
             candidate = candidate.get("name")
         value = "_".join(str(candidate or "").split()).upper()
         if value:
-            return value
+            return UNKNOWN_VENDOR if value in PLACEHOLDER_VENDORS else value
     return None
 
 
@@ -266,6 +274,8 @@ def load_saved_counts(
             vendor = (row.get("Vendor") or "").strip()
             if not vendor:
                 continue
+            if vendor in PLACEHOLDER_VENDORS:
+                vendor = UNKNOWN_VENDOR
             day_values: dict[date, int] = {}
             try:
                 for column, day in date_columns.items():
@@ -277,7 +287,10 @@ def load_saved_counts(
             store_counts = counts.setdefault(store_id, {})
             for day, value in day_values.items():
                 if value:
-                    store_counts.setdefault(day, {})[vendor] = value
+                    # Older files may hold several placeholder rows now folded
+                    # into UNKNOWN; add them together.
+                    day_vendors = store_counts.setdefault(day, {})
+                    day_vendors[vendor] = day_vendors.get(vendor, 0) + value
             if vendor == TOTAL_VENDOR:
                 saved_days[store_id] = set(day_values)
 
@@ -481,8 +494,14 @@ def main() -> None:
                     for run_start, run_end in date_runs(
                         needed[store_id], FETCH_CHUNK_DAYS
                     ):
+                        # Pad by a day on each side so clock-ins near midnight
+                        # India time are not lost if the API filters by UTC
+                        # date; count_cleaners keeps only run_start..run_end.
                         records = fetch_store_records(
-                            session, store_id, run_start, run_end
+                            session,
+                            store_id,
+                            run_start - timedelta(days=1),
+                            run_end + timedelta(days=1),
                         )
                         fresh = count_cleaners(records, run_start, run_end)
                         day = run_start
