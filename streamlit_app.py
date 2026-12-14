@@ -3,6 +3,7 @@ from datetime import date
 from html import escape
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 from matplotlib.colors import LinearSegmentedColormap
@@ -134,6 +135,78 @@ def render_totals_band(groups: list[tuple[str, list[tuple[str, str]]]]) -> None:
         + "".join(group_html)
         + "</div>"
     )
+
+
+def render_daily_total_chart(dates: list[str], totals: list[float], average: float) -> None:
+    """Line chart of the daily total across the shown hubs, with its average."""
+    data = pd.DataFrame(
+        {"Date": pd.to_datetime(dates), "Total": totals}
+    )
+    axis_style = {
+        "labelColor": "#52606D",
+        "titleColor": "#52606D",
+        "domainColor": "#D0D5DB",
+        "tickColor": "#D0D5DB",
+        "gridColor": "#EEF0F2",
+    }
+    x = alt.X(
+        "Date:T",
+        title=None,
+        axis=alt.Axis(
+            format="%d %b",
+            labelAngle=0,
+            grid=False,
+            # Whole days only, about eight labels at most.
+            tickCount={"interval": "day", "step": max(1, -(-len(dates) // 8))},
+            **axis_style,
+        ),
+    )
+    y = alt.Y(
+        "Total:Q",
+        title="Car cleaners",
+        scale=alt.Scale(zero=True),
+        axis=alt.Axis(tickCount=5, **axis_style),
+    )
+    tooltip = [
+        alt.Tooltip("Date:T", title="Date", format="%a, %d %b %Y"),
+        alt.Tooltip("Total:Q", title="Car cleaners", format=".0f"),
+    ]
+    hover = alt.selection_point(
+        fields=["Date"], nearest=True, on="pointerover", empty=False, clear="pointerout"
+    )
+    line = alt.Chart(data).mark_line(
+        color=ACCENT_BLUE, strokeWidth=2, point=len(data) == 1
+    ).encode(x=x, y=y)
+    hit_targets = (
+        alt.Chart(data)
+        .mark_point(size=400, opacity=0)
+        .encode(x=x, y=y, tooltip=tooltip)
+        .add_params(hover)
+    )
+    hover_point = (
+        alt.Chart(data)
+        .mark_point(filled=True, size=80, color=ACCENT_BLUE, stroke="white", strokeWidth=2)
+        .encode(x=x, y=y, tooltip=tooltip)
+        .transform_filter(hover)
+    )
+    crosshair = (
+        alt.Chart(data)
+        .mark_rule(color="#9AA5B1", strokeWidth=1)
+        .encode(x=x)
+        .transform_filter(hover)
+    )
+    average_rule = alt.Chart(pd.DataFrame({"Average": [average]})).mark_rule(
+        color="#555555", strokeDash=[4, 4], strokeWidth=1.5
+    ).encode(y="Average:Q")
+    average_rule = average_rule.encode(
+        tooltip=[alt.Tooltip("Average:Q", title="Average", format=".1f")]
+    )
+    chart = (
+        alt.layer(average_rule, line, crosshair, hit_targets, hover_point)
+        .properties(height=280)
+        .configure_view(strokeWidth=0)
+    )
+    st.altair_chart(chart, use_container_width=True)
 
 
 def clear_dependent_filter(filter_key: str) -> None:
@@ -317,11 +390,12 @@ def render_attendance_metrics(
             ),
         },
     )
-    st.markdown("**Column Totals**")
-    daily_totals = [(average_column, f"{total_average:.1f}")] + [
-        (column, f"{daily_sums[column]:.0f}") for column in display_date_columns
-    ]
-    render_totals_band([("Number of Car Cleaners", daily_totals)])
+    st.subheader("Daily Total")
+    st.caption(
+        "Car cleaners present each day across the hubs shown. The dashed line "
+        f"is the average for the selected dates ({total_average:.1f})."
+    )
+    render_daily_total_chart(date_columns, total_values, total_average)
 
 
 def render_vendor_day(
