@@ -495,9 +495,9 @@ def render_vendor_day(
     for vendor_name in ["Total", *vendor_names_in_order]:
         source_column = count_by_vendor.get(vendor_name)
         if source_column is None:
-            output_data[("Number of Car Cleaners", vendor_name)] = [0.0] * len(hubs)
+            output_data[("Average Number of Car Cleaners", vendor_name)] = [0.0] * len(hubs)
         else:
-            output_data[("Number of Car Cleaners", vendor_name)] = (
+            output_data[("Average Number of Car Cleaners", vendor_name)] = (
                 hubs["Hub Name"].map(source_column).fillna(0).round(1).to_numpy()
             )
     for vendor_name in vendor_names_in_order:
@@ -514,7 +514,7 @@ def render_vendor_day(
         ("Location", "Hub Name"): "Total",
     }
     for vendor_name in ["Total", *vendor_names_in_order]:
-        total_row[("Number of Car Cleaners", vendor_name)] = round(
+        total_row[("Average Number of Car Cleaners", vendor_name)] = round(
             float(count_totals.get(vendor_name, 0.0)), 1
         )
     for vendor_name in vendor_names_in_order:
@@ -529,11 +529,11 @@ def render_vendor_day(
         style = "background-color: #E3F2FD; color: #0D47A1"
         return [style if row.name == total_index else "" for _ in row]
 
-    st.subheader("Average Number of Car Cleaners")
+    st.subheader("Number of Car Cleaners")
     number_columns = [
         column
         for column in output.columns
-        if column[0] == "Number of Car Cleaners"
+        if column[0] == "Average Number of Car Cleaners"
     ]
     percentage_columns = [
         column
