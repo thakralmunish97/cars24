@@ -390,6 +390,7 @@ def render_attendance_metrics(
             ),
         },
     )
+    st.subheader("Number of Car Cleaners")
     render_daily_total_chart(date_columns, total_values, total_average)
 
 
