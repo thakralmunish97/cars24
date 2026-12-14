@@ -260,8 +260,35 @@ def render_attendance_metrics(
         [make_comparison_svg(values, y_max) for values in trend_values],
     )
 
+    # Total row across the hubs shown. Its trend line is left empty because
+    # the trend column shares one scale with the hub rows; the comparison
+    # image is drawn on its own scale.
+    daily_sums = display_metrics[display_date_columns].sum()
+    total_average = round(float(daily_sums.mean()), 1)
+    total_values = [float(value) for value in daily_sums]
+    total_row = {
+        "City": "",
+        "Hub Name": "Total",
+        average_column: total_average,
+        trend_column: None,
+        comparison_column: make_comparison_svg(
+            total_values, max(max(total_values), 1.0)
+        ),
+        **daily_sums.to_dict(),
+    }
+    display_metrics = pd.concat(
+        [display_metrics, pd.DataFrame([total_row])], ignore_index=True
+    )
+    total_index = display_metrics.index[-1]
+
+    def highlight_total(row: pd.Series) -> list[str]:
+        style = "background-color: #E3F2FD; color: #0D47A1"
+        return [style if row.name == total_index else "" for _ in row]
+
     styled_metrics = display_metrics.style.background_gradient(
         cmap=RED_CMAP, axis=1, subset=display_date_columns
+    ).apply(
+        highlight_total, axis=1, subset=["City", "Hub Name", average_column]
     ).format(
         {
             average_column: "{:.1f}",
@@ -290,11 +317,8 @@ def render_attendance_metrics(
         },
     )
     st.markdown("**Column Totals**")
-    daily_totals = [
-        (average_column, f"{display_metrics[average_column].sum():.1f}")
-    ] + [
-        (column, f"{display_metrics[column].sum():.0f}")
-        for column in display_date_columns
+    daily_totals = [(average_column, f"{total_average:.1f}")] + [
+        (column, f"{daily_sums[column]:.0f}") for column in display_date_columns
     ]
     render_totals_band([("Number of Car Cleaners", daily_totals)])
 
