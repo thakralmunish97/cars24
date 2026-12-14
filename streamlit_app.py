@@ -254,6 +254,152 @@ def render_daily_totals(metrics: pd.DataFrame, city_by_hub: dict[str, str]) -> N
     )
 
 
+HR_ONE_CODE = "HRONE"
+# Reference palette categorical slots 1 and 2 (validated as an adjacent pair).
+HR_ONE_COLOR = "#257DE0"
+OTHERS_COLOR = "#F47230"
+TEXT_COLOR = "#31333F"
+MUTED_TEXT_COLOR = "#52606D"
+
+
+def render_vendor_share_chart(daily: pd.DataFrame) -> None:
+    """Two-line chart of HR One's daily share of car cleaners versus all others.
+
+    daily has Date, HR One (count), Total (count), HR One Share, Others Share.
+    """
+    long = daily.melt(
+        id_vars=["Date"],
+        value_vars=["HR One Share", "Others Share"],
+        var_name="Group",
+        value_name="Share",
+    )
+    long["Group"] = long["Group"].str.replace(" Share", "", regex=False)
+    group_scale = alt.Scale(
+        domain=["HR One", "Others"], range=[HR_ONE_COLOR, OTHERS_COLOR]
+    )
+    color = alt.Color(
+        "Group:N",
+        scale=group_scale,
+        legend=alt.Legend(
+            title=None, orient="top", labelColor=TEXT_COLOR, symbolStrokeWidth=2
+        ),
+    )
+    axis_style = {
+        "labelColor": MUTED_TEXT_COLOR,
+        "titleColor": MUTED_TEXT_COLOR,
+        "domainColor": "#D0D5DB",
+        "tickColor": "#D0D5DB",
+        "gridColor": "#EEF0F2",
+    }
+    x = alt.X(
+        "Date:T",
+        title=None,
+        axis=alt.Axis(
+            format="%d %b",
+            labelAngle=0,
+            grid=False,
+            tickCount={"interval": "day", "step": max(1, -(-len(daily) // 8))},
+            **axis_style,
+        ),
+    )
+    y = alt.Y(
+        "Share:Q",
+        title="Share of car cleaners",
+        scale=alt.Scale(domain=[0, 1]),
+        axis=alt.Axis(format=".0%", tickCount=5, **axis_style),
+    )
+    lines = alt.Chart(long).mark_line(strokeWidth=2, point=len(daily) == 1).encode(
+        x=x, y=y, color=color
+    )
+    # Direct labels at the last date, in text colour beside each line's end.
+    last = long[long["Date"] == long["Date"].max()].copy()
+    last["Label"] = last["Group"] + " " + (last["Share"] * 100).round(1).astype(str) + "%"
+    end_labels = alt.Chart(last).mark_text(
+        align="left", dx=8, fontSize=12, color=TEXT_COLOR
+    ).encode(x=x, y=y, text="Label:N")
+
+    hover = alt.selection_point(
+        fields=["Date"], nearest=True, on="pointerover", empty=False, clear="pointerout"
+    )
+    tooltip = [
+        alt.Tooltip("Date:T", title="Date", format="%a, %d %b %Y"),
+        alt.Tooltip("HR One Share:Q", title="HR One", format=".1%"),
+        alt.Tooltip("Others Share:Q", title="Others", format=".1%"),
+        alt.Tooltip("HR One:Q", title="HR One cleaners", format=".0f"),
+        alt.Tooltip("Total:Q", title="All cleaners", format=".0f"),
+    ]
+    hit_targets = (
+        alt.Chart(daily)
+        .mark_rule(strokeWidth=20, opacity=0)
+        .encode(x=x, tooltip=tooltip)
+        .add_params(hover)
+    )
+    crosshair = (
+        alt.Chart(daily)
+        .mark_rule(color="#9AA5B1", strokeWidth=1)
+        .encode(x=x)
+        .transform_filter(hover)
+    )
+    hover_points = (
+        alt.Chart(long)
+        .mark_point(filled=True, size=80, stroke="white", strokeWidth=2, opacity=1)
+        .encode(x=x, y=y, color=alt.Color("Group:N", scale=group_scale, legend=None))
+        .transform_filter(hover)
+    )
+    chart = (
+        alt.layer(lines, end_labels, crosshair, hit_targets, hover_points)
+        .properties(height=320, padding={"left": 5, "top": 5, "bottom": 5, "right": 110})
+        .configure_view(strokeWidth=0)
+    )
+    st.altair_chart(chart, use_container_width=True)
+
+
+def render_vendor_share(metrics: pd.DataFrame, city_by_hub: dict[str, str]) -> None:
+    """Day x Vendor tab: HR One's daily share of car cleaners versus all others."""
+    totals = filter_hub_totals(metrics, city_by_hub, "day_vendor")
+    if totals is None:
+        return
+    all_date_columns = [column for column in totals.columns if is_date_column(column)]
+    date_columns = select_date_columns(all_date_columns, "day_vendor")
+    if date_columns is None:
+        return
+    st.subheader("HR One vs Others")
+    if totals.empty:
+        st.info("No hub metrics match the selected filters.")
+        return
+    if not date_columns:
+        st.info("AttendanceMetrics.csv has no dates to show.")
+        return
+
+    counts = metrics[
+        metrics["metric"].fillna("").astype(str).str.upper() == "NUMBER_OF_CAR_CLEANERS"
+    ]
+    hr_one = counts[
+        (counts["Vendor"].fillna("").astype(str).str.strip().str.upper() == HR_ONE_CODE)
+        & counts["Hub Name"].isin(totals["Hub Name"])
+    ]
+
+    def daily_sum(frame: pd.DataFrame) -> pd.Series:
+        return frame[date_columns].apply(pd.to_numeric, errors="coerce").fillna(0).sum()
+
+    daily = pd.DataFrame(
+        {
+            "Date": pd.to_datetime(date_columns),
+            "HR One": daily_sum(hr_one).to_numpy(),
+            "Total": daily_sum(totals).to_numpy(),
+        }
+    )
+    # Others is everyone who is not HR One, so the two shares add up to 100%.
+    # Days with no car cleaners at all have no share and are left out.
+    daily = daily[daily["Total"] > 0].copy()
+    if daily.empty:
+        st.info("No car cleaners were present on the selected dates.")
+        return
+    daily["HR One Share"] = daily["HR One"] / daily["Total"]
+    daily["Others Share"] = 1 - daily["HR One Share"]
+    render_vendor_share_chart(daily)
+
+
 def render_attendance_metrics(
     metrics: pd.DataFrame, city_by_hub: dict[str, str]
 ) -> None:
@@ -556,8 +702,8 @@ def render_vendor_day(
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
 st.title("Cars24 Dashboard")
 
-raw_tab, daily_total_tab, day_tab, vendor_day_tab = st.tabs(
-    ["Raw", "Day", "Hub x Day", "Hub x Vendor"]
+raw_tab, daily_total_tab, day_vendor_tab, day_tab, vendor_day_tab = st.tabs(
+    ["Raw", "Day", "Day x Vendor", "Hub x Day", "Hub x Vendor"]
 )
 
 with raw_tab:
@@ -580,6 +726,10 @@ with raw_tab:
                     """
                     <style>
                     .st-key-city_filter label p,
+                    .st-key-day_vendor_city_filter label p,
+                    .st-key-day_vendor_hub_filter label p,
+                    .st-key-day_vendor_start_date label p,
+                    .st-key-day_vendor_end_date label p,
                     .st-key-day_city_filter label p,
                     .st-key-day_hub_filter label p,
                     .st-key-day_start_date label p,
@@ -594,6 +744,8 @@ with raw_tab:
                     .st-key-vendor_day_end_date label p {
                         color: #1565C0 !important;
                     }
+                    .st-key-day_vendor_start_date [data-baseweb="input"],
+                    .st-key-day_vendor_end_date [data-baseweb="input"],
                     .st-key-day_start_date [data-baseweb="input"],
                     .st-key-day_end_date [data-baseweb="input"],
                     .st-key-l7d_start_date [data-baseweb="input"],
@@ -603,6 +755,8 @@ with raw_tab:
                         border-color: #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="select"] > div,
+                    .st-key-day_vendor_city_filter [data-baseweb="select"] > div,
+                    .st-key-day_vendor_hub_filter [data-baseweb="select"] > div,
                     .st-key-day_city_filter [data-baseweb="select"] > div,
                     .st-key-day_hub_filter [data-baseweb="select"] > div,
                     .st-key-l7d_city_filter [data-baseweb="select"] > div,
@@ -612,6 +766,8 @@ with raw_tab:
                         border-color: #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-day_vendor_city_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-day_vendor_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-day_city_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-day_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-l7d_city_filter [data-baseweb="select"]:focus-within > div,
@@ -622,6 +778,8 @@ with raw_tab:
                         box-shadow: 0 0 0 1px #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="tag"],
+                    .st-key-day_vendor_city_filter [data-baseweb="tag"],
+                    .st-key-day_vendor_hub_filter [data-baseweb="tag"],
                     .st-key-day_city_filter [data-baseweb="tag"],
                     .st-key-day_hub_filter [data-baseweb="tag"],
                     .st-key-l7d_city_filter [data-baseweb="tag"],
@@ -631,6 +789,8 @@ with raw_tab:
                         background-color: #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="tag"] *,
+                    .st-key-day_vendor_city_filter [data-baseweb="tag"] *,
+                    .st-key-day_vendor_hub_filter [data-baseweb="tag"] *,
                     .st-key-day_city_filter [data-baseweb="tag"] *,
                     .st-key-day_hub_filter [data-baseweb="tag"] *,
                     .st-key-l7d_city_filter [data-baseweb="tag"] *,
@@ -677,6 +837,18 @@ with daily_total_tab:
             st.error(f"Could not load attendance metrics or hub cities: {exc}")
         else:
             render_daily_totals(daily_metrics, daily_city_by_hub)
+
+with day_vendor_tab:
+    if not ATTENDANCE_CSV_PATH.exists():
+        st.info("No AttendanceMetrics.csv yet. Run `python3 src/PullAttendance.py` to fetch it.")
+    else:
+        try:
+            share_metrics = pd.read_csv(ATTENDANCE_CSV_PATH)
+            share_city_by_hub = load_city_by_hub()
+        except Exception as exc:
+            st.error(f"Could not load attendance metrics or hub cities: {exc}")
+        else:
+            render_vendor_share(share_metrics, share_city_by_hub)
 
 with day_tab:
     if not ATTENDANCE_CSV_PATH.exists():
