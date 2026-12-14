@@ -363,7 +363,7 @@ def render_vendor_share(metrics: pd.DataFrame, city_by_hub: dict[str, str]) -> N
     date_columns = select_date_columns(all_date_columns, "day_vendor")
     if date_columns is None:
         return
-    st.subheader("HR One vs Others")
+    st.subheader("Number of Car Cleaners")
     if totals.empty:
         st.info("No hub metrics match the selected filters.")
         return
