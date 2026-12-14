@@ -253,9 +253,13 @@ def select_date_columns(columns: list[str], key_prefix: str) -> list[str] | None
     return [day.isoformat() for day in available if start_date <= day <= end_date]
 
 
-def render_attendance_metrics(
-    metrics: pd.DataFrame, city_by_hub: dict[str, str]
-) -> None:
+def filter_hub_totals(
+    metrics: pd.DataFrame, city_by_hub: dict[str, str], key_prefix: str
+) -> pd.DataFrame | None:
+    """Show City and Hub filters and return the matching hub TOTAL rows.
+
+    Returns None (after showing an error) when the CSV lacks required columns.
+    """
     required_columns = {"Hub Name", "metric", "Vendor"}
     missing_columns = required_columns.difference(metrics.columns)
     if missing_columns:
@@ -263,7 +267,7 @@ def render_attendance_metrics(
             "AttendanceMetrics.csv is missing columns: "
             f"{', '.join(sorted(missing_columns))}"
         )
-        return
+        return None
 
     metrics = metrics[metrics["Vendor"].fillna("").astype(str).str.upper() == "TOTAL"].copy()
     metrics.insert(
@@ -278,9 +282,9 @@ def render_attendance_metrics(
         default=[],
         placeholder="All cities",
         help="Select one or more cities to filter the hubs. Clear the selection to show all hubs.",
-        key="l7d_city_filter",
+        key=f"{key_prefix}_city_filter",
         on_change=clear_dependent_filter,
-        args=("l7d_hub_filter",),
+        args=(f"{key_prefix}_hub_filter",),
     )
     if selected_cities:
         metrics = metrics[metrics["City"].isin(selected_cities)]
@@ -291,10 +295,45 @@ def render_attendance_metrics(
         default=[],
         placeholder="All hubs",
         help="Select one or more hubs. Clear the selection to show all hubs in the selected cities.",
-        key="l7d_hub_filter",
+        key=f"{key_prefix}_hub_filter",
     )
     if selected_hubs:
         metrics = metrics[metrics["Hub Name"].isin(selected_hubs)]
+    return metrics
+
+
+def render_daily_totals(metrics: pd.DataFrame, city_by_hub: dict[str, str]) -> None:
+    """Day tab: chart of the daily total across the selected hubs."""
+    metrics = filter_hub_totals(metrics, city_by_hub, "day")
+    if metrics is None:
+        return
+    all_date_columns = [column for column in metrics.columns if is_date_column(column)]
+    date_columns = select_date_columns(all_date_columns, "day")
+    if date_columns is None:
+        return
+    st.subheader("Number of Car Cleaners")
+    if metrics.empty:
+        st.info("No hub metrics match the selected filters.")
+        return
+    if not date_columns:
+        st.info("AttendanceMetrics.csv has no dates to show.")
+        return
+    daily_sums = (
+        metrics[date_columns].apply(pd.to_numeric, errors="coerce").fillna(0).sum()
+    )
+    render_daily_total_chart(
+        date_columns,
+        [float(value) for value in daily_sums],
+        round(float(daily_sums.mean()), 1),
+    )
+
+
+def render_attendance_metrics(
+    metrics: pd.DataFrame, city_by_hub: dict[str, str]
+) -> None:
+    metrics = filter_hub_totals(metrics, city_by_hub, "l7d")
+    if metrics is None:
+        return
     all_date_columns = [column for column in metrics.columns if is_date_column(column)]
     date_columns = select_date_columns(all_date_columns, "l7d")
     if date_columns is None:
@@ -390,8 +429,6 @@ def render_attendance_metrics(
             ),
         },
     )
-    st.subheader("Number of Car Cleaners")
-    render_daily_total_chart(date_columns, total_values, total_average)
 
 
 def render_vendor_day(
@@ -614,7 +651,9 @@ def render_vendor_day(
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
 st.title("Cars24 Dashboard")
 
-raw_tab, day_tab, vendor_day_tab = st.tabs(["Raw", "Hub x Day", "Hub x Vendor"])
+raw_tab, daily_total_tab, day_tab, vendor_day_tab = st.tabs(
+    ["Raw", "Day", "Hub x Day", "Hub x Vendor"]
+)
 
 with raw_tab:
     if not CSV_PATH.exists():
@@ -636,6 +675,10 @@ with raw_tab:
                     """
                     <style>
                     .st-key-city_filter label p,
+                    .st-key-day_city_filter label p,
+                    .st-key-day_hub_filter label p,
+                    .st-key-day_start_date label p,
+                    .st-key-day_end_date label p,
                     .st-key-l7d_city_filter label p,
                     .st-key-l7d_hub_filter label p,
                     .st-key-vendor_day_city_filter label p,
@@ -646,6 +689,8 @@ with raw_tab:
                     .st-key-vendor_day_end_date label p {
                         color: #1565C0 !important;
                     }
+                    .st-key-day_start_date [data-baseweb="input"],
+                    .st-key-day_end_date [data-baseweb="input"],
                     .st-key-l7d_start_date [data-baseweb="input"],
                     .st-key-l7d_end_date [data-baseweb="input"],
                     .st-key-vendor_day_start_date [data-baseweb="input"],
@@ -653,6 +698,8 @@ with raw_tab:
                         border-color: #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="select"] > div,
+                    .st-key-day_city_filter [data-baseweb="select"] > div,
+                    .st-key-day_hub_filter [data-baseweb="select"] > div,
                     .st-key-l7d_city_filter [data-baseweb="select"] > div,
                     .st-key-l7d_hub_filter [data-baseweb="select"] > div,
                     .st-key-vendor_day_city_filter [data-baseweb="select"] > div,
@@ -660,6 +707,8 @@ with raw_tab:
                         border-color: #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-day_city_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-day_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-l7d_city_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-l7d_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-vendor_day_city_filter [data-baseweb="select"]:focus-within > div,
@@ -668,6 +717,8 @@ with raw_tab:
                         box-shadow: 0 0 0 1px #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="tag"],
+                    .st-key-day_city_filter [data-baseweb="tag"],
+                    .st-key-day_hub_filter [data-baseweb="tag"],
                     .st-key-l7d_city_filter [data-baseweb="tag"],
                     .st-key-l7d_hub_filter [data-baseweb="tag"],
                     .st-key-vendor_day_city_filter [data-baseweb="tag"],
@@ -675,6 +726,8 @@ with raw_tab:
                         background-color: #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="tag"] *,
+                    .st-key-day_city_filter [data-baseweb="tag"] *,
+                    .st-key-day_hub_filter [data-baseweb="tag"] *,
                     .st-key-l7d_city_filter [data-baseweb="tag"] *,
                     .st-key-l7d_hub_filter [data-baseweb="tag"] *,
                     .st-key-vendor_day_city_filter [data-baseweb="tag"] *,
@@ -701,6 +754,24 @@ with raw_tab:
                 st.subheader("GS Hubs")
                 st.caption(f"{len(visible_hubs)} of {len(hubs)} GS hubs")
                 st.dataframe(visible_hubs, hide_index=True, use_container_width=True)
+
+def load_city_by_hub() -> dict[str, str]:
+    city_hubs = pd.read_csv(CSV_PATH, usecols=["Hub Name", "City"])
+    city_hubs["City"] = city_hubs["City"].fillna("").astype(str).str.strip()
+    return dict(zip(city_hubs["Hub Name"], city_hubs["City"]))
+
+
+with daily_total_tab:
+    if not ATTENDANCE_CSV_PATH.exists():
+        st.info("No AttendanceMetrics.csv yet. Run `python3 src/PullAttendance.py` to fetch it.")
+    else:
+        try:
+            daily_metrics = pd.read_csv(ATTENDANCE_CSV_PATH)
+            daily_city_by_hub = load_city_by_hub()
+        except Exception as exc:
+            st.error(f"Could not load attendance metrics or hub cities: {exc}")
+        else:
+            render_daily_totals(daily_metrics, daily_city_by_hub)
 
 with day_tab:
     if not ATTENDANCE_CSV_PATH.exists():
