@@ -1,6 +1,5 @@
 import base64
 from datetime import date
-from html import escape
 from pathlib import Path
 
 import altair as alt
@@ -62,79 +61,6 @@ def make_comparison_svg(values: list[float], y_max: float) -> str:
     )
     encoded = base64.b64encode(svg.encode("utf-8")).decode("ascii")
     return f"data:image/svg+xml;base64,{encoded}"
-
-
-def render_totals_band(groups: list[tuple[str, list[tuple[str, str]]]]) -> None:
-    group_html = []
-    for title, cards in groups:
-        card_html = "".join(
-            "<div class='totals-card'>"
-            f"<div class='totals-label'>{escape(label)}</div>"
-            f"<div class='totals-value'>{escape(value)}</div>"
-            "</div>"
-            for label, value in cards
-        )
-        group_html.append(
-            "<section class='totals-group'>"
-            f"<div class='totals-title'>{escape(title)}</div>"
-            f"<div class='totals-scroll'><div class='totals-track'>{card_html}</div></div>"
-            "</section>"
-        )
-
-    st.html(
-        """
-        <style>
-        .totals-group { margin: 0 0 0.9rem; }
-        .totals-title {
-            color: #1565C0;
-            font-size: 0.92rem;
-            font-weight: 650;
-            margin: 0 0 0.4rem;
-        }
-        .totals-scroll {
-            max-width: 100%;
-            overflow-x: auto;
-            overscroll-behavior-x: contain;
-            border: 1px solid rgba(128, 128, 128, 0.3);
-            border-radius: 0.55rem;
-            scrollbar-gutter: stable;
-        }
-        .totals-track {
-            display: flex;
-            flex-wrap: nowrap;
-            gap: 0.55rem;
-            min-width: max-content;
-            padding: 0.55rem;
-        }
-        .totals-card {
-            box-sizing: border-box;
-            flex: 0 0 140px;
-            min-height: 4.2rem;
-            padding: 0.55rem 0.7rem;
-            border: 1px solid rgba(25, 118, 210, 0.22);
-            border-radius: 0.45rem;
-            background: rgba(25, 118, 210, 0.055);
-            white-space: nowrap;
-        }
-        .totals-label {
-            overflow: hidden;
-            color: #52606D;
-            font-size: 0.76rem;
-            text-overflow: ellipsis;
-        }
-        .totals-value {
-            margin-top: 0.25rem;
-            color: var(--text-color, #262730);
-            font-size: 1.15rem;
-            font-weight: 650;
-            line-height: 1.25;
-        }
-        </style>
-        """
-        + "<div class='totals-band'>"
-        + "".join(group_html)
-        + "</div>"
-    )
 
 
 def render_daily_total_chart(dates: list[str], totals: list[float], average: float) -> None:
@@ -505,9 +431,10 @@ def render_vendor_day(
     counts["Vendor"] = counts["Vendor"].fillna("").astype(str).str.strip().str.upper()
     counts["Average"] = counts[date_columns].mean(axis=1)
     counts["Days"] = counts[date_columns].sum(axis=1)
-    count_by_vendor = counts.pivot_table(
+    count_average = counts.pivot_table(
         index="Hub Name", columns="Vendor", values="Average", aggfunc="sum"
-    ).round(1)
+    )
+    count_by_vendor = count_average.round(1)
     cleaner_days = counts.pivot_table(
         index="Hub Name", columns="Vendor", values="Days", aggfunc="sum"
     )
@@ -516,8 +443,10 @@ def render_vendor_day(
         percentage_by_vendor = (
             cleaner_days.div(hub_days.where(hub_days > 0), axis=0).fillna(0).round(3)
         )
+        total_cleaner_days = float(hub_days.sum())
     else:
         percentage_by_vendor = cleaner_days.iloc[:, 0:0]
+        total_cleaner_days = 0.0
 
     vendor_names = {
         str(row["Vendor Code"]).strip().upper(): str(row["Vendor Name"]).strip()
@@ -529,6 +458,17 @@ def render_vendor_day(
     percentage_by_vendor = percentage_by_vendor.rename(
         columns=lambda code: vendor_names.get(code, code)
     )
+    # Total row across the hubs shown. Counts add up (the sum of hub daily
+    # averages is the average daily total). Percentages are not summed: each
+    # is the vendor's share of all cleaner-days across those hubs.
+    count_totals = count_average.sum().rename(
+        lambda code: "Total" if code == "TOTAL" else vendor_names.get(code, code)
+    )
+    share_totals = (
+        cleaner_days.sum() / total_cleaner_days
+        if total_cleaner_days
+        else cleaner_days.sum() * 0.0
+    ).rename(lambda code: vendor_names.get(code, code))
 
     fixed_order = ["HR One", "SSS"]
     remaining_names = sorted(
@@ -569,13 +509,27 @@ def render_vendor_day(
                 hubs["Hub Name"].map(source_column).fillna(0).round(3).to_numpy()
             )
     output = pd.DataFrame(output_data)
+    total_row: dict[tuple[str, str], object] = {
+        ("Location", "City"): "",
+        ("Location", "Hub Name"): "Total",
+    }
+    for vendor_name in ["Total", *vendor_names_in_order]:
+        total_row[("Number of Car Cleaners", vendor_name)] = round(
+            float(count_totals.get(vendor_name, 0.0)), 1
+        )
+    for vendor_name in vendor_names_in_order:
+        total_row[("Percentage of Car Cleaners", vendor_name)] = round(
+            float(share_totals.get(vendor_name, 0.0)), 3
+        )
+    output = pd.concat([output, pd.DataFrame([total_row])], ignore_index=True)
     output.columns = pd.MultiIndex.from_tuples(output.columns)
+    total_index = output.index[-1]
 
-    st.subheader("Number of Car Cleaners")
-    st.caption(
-        f"Daily averages for {format_date_header(date_columns[0])} to "
-        f"{format_date_header(date_columns[-1])} ({len(date_columns)} days)"
-    )
+    def highlight_total(row: pd.Series) -> list[str]:
+        style = "background-color: #E3F2FD; color: #0D47A1"
+        return [style if row.name == total_index else "" for _ in row]
+
+    st.subheader("Average Number of Car Cleaners")
     number_columns = [
         column
         for column in output.columns
@@ -586,7 +540,7 @@ def render_vendor_day(
         for column in output.columns
         if column[0] == "Percentage of Car Cleaners"
     ]
-    display_table = output.style.format(
+    display_table = output.style.apply(highlight_total, axis=1).format(
         {
             **{column: "{:.1f}" for column in number_columns},
             **{column: "{:.1%}" for column in percentage_columns},
@@ -596,55 +550,6 @@ def render_vendor_day(
         display_table,
         hide_index=True,
         use_container_width=True,
-    )
-
-    st.markdown("**Column Totals**")
-    count_metrics = count_metrics[
-        count_metrics["Hub Name"].fillna("").astype(str).str.strip().str.upper()
-        != "ALL"
-    ].copy()
-    count_metrics["Vendor"] = (
-        count_metrics["Vendor"].fillna("").astype(str).str.strip().str.upper()
-    )
-    count_metrics[date_columns] = count_metrics[date_columns].apply(
-        pd.to_numeric, errors="coerce"
-    ).fillna(0)
-    total_by_day = count_metrics[
-        count_metrics["Vendor"] == "TOTAL"
-    ][date_columns].sum()
-    overall_total_average = float(total_by_day.mean()) if date_columns else 0.0
-
-    code_by_display_name = {name: code for code, name in vendor_names.items()}
-    cleaner_totals = {"Total": overall_total_average}
-    vendor_shares: dict[str, float] = {}
-    total_cleaner_days = float(total_by_day.sum())
-    for display_name in vendor_names_in_order:
-        vendor_code = code_by_display_name.get(display_name, display_name.upper())
-        vendor_by_day = count_metrics[
-            count_metrics["Vendor"] == vendor_code
-        ][date_columns].sum()
-        cleaner_totals[display_name] = float(vendor_by_day.mean()) if date_columns else 0.0
-        vendor_shares[display_name] = (
-            float(vendor_by_day.sum()) / total_cleaner_days
-            if total_cleaner_days
-            else 0.0
-        )
-
-    count_cards = [
-        ("Total", f"{cleaner_totals.get('Total', 0.0):.1f}")
-    ] + [
-        (name, f"{cleaner_totals.get(name, 0.0):.1f}")
-        for name in vendor_names_in_order
-    ]
-    percentage_cards = [
-        (name, f"{vendor_shares.get(name, 0.0):.1%}")
-        for name in vendor_names_in_order
-    ]
-    render_totals_band(
-        [
-            ("Number of Car Cleaners", count_cards),
-            ("Percentage of Car Cleaners", percentage_cards),
-        ]
     )
 
 
