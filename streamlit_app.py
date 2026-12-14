@@ -260,17 +260,18 @@ def render_attendance_metrics(
         [make_comparison_svg(values, y_max) for values in trend_values],
     )
 
-    # Total row across the hubs shown. Its trend line is left empty because
-    # the trend column shares one scale with the hub rows; the comparison
-    # image is drawn on its own scale.
+    # Total row across the hubs shown. The trend column shares one scale
+    # (0 to y_max) with the hub rows, so the total's line is rescaled to fit
+    # it; like its comparison image, it shows the shape on its own scale.
     daily_sums = display_metrics[display_date_columns].sum()
     total_average = round(float(daily_sums.mean()), 1)
     total_values = [float(value) for value in daily_sums]
+    total_scale = y_max / max(max(total_values), 1.0)
     total_row = {
         "City": "",
         "Hub Name": "Total",
         average_column: total_average,
-        trend_column: None,
+        trend_column: [value * total_scale for value in total_values],
         comparison_column: make_comparison_svg(
             total_values, max(max(total_values), 1.0)
         ),
