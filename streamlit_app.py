@@ -180,12 +180,6 @@ def select_date_columns(columns: list[str], key_prefix: str) -> list[str] | None
     return [day.isoformat() for day in available if start_date <= day <= end_date]
 
 
-def average_label(selected: list[str], all_columns: list[str]) -> str:
-    if selected == sorted(all_columns)[-DEFAULT_DAYS:] and len(selected) == DEFAULT_DAYS:
-        return "L7D Average"
-    return f"{len(selected)}-Day Average" if len(selected) != 1 else "Average"
-
-
 def render_attendance_metrics(
     metrics: pd.DataFrame, city_by_hub: dict[str, str]
 ) -> None:
@@ -247,7 +241,7 @@ def render_attendance_metrics(
     display_metrics[display_date_columns] = display_metrics[
         display_date_columns
     ].apply(pd.to_numeric, errors="coerce").fillna(0)
-    average_column = average_label(date_columns, all_date_columns)
+    average_column = "Average"
     display_metrics.insert(
         2,
         average_column,
