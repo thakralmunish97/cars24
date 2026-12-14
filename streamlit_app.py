@@ -390,11 +390,6 @@ def render_attendance_metrics(
             ),
         },
     )
-    st.subheader("Daily Total")
-    st.caption(
-        "Car cleaners present each day across the hubs shown. The dashed line "
-        f"is the average for the selected dates ({total_average:.1f})."
-    )
     render_daily_total_chart(date_columns, total_values, total_average)
 
 
