@@ -63,11 +63,15 @@ def make_comparison_svg(values: list[float], y_max: float) -> str:
     return f"data:image/svg+xml;base64,{encoded}"
 
 
-def render_daily_total_chart(dates: list[str], totals: list[float], average: float) -> None:
-    """Line chart of the daily total across the shown hubs, with its average."""
-    data = pd.DataFrame(
-        {"Date": pd.to_datetime(dates), "Total": totals}
-    )
+def render_daily_line_chart(
+    data: pd.DataFrame,
+    value_column: str,
+    axis_title: str,
+    value_format: str,
+    extra_tooltips: list[alt.Tooltip] | None = None,
+) -> None:
+    """Line chart of one daily value (data has Date and value_column), with its average."""
+    average = float(data[value_column].mean())
     axis_style = {
         "labelColor": "#52606D",
         "titleColor": "#52606D",
@@ -83,19 +87,20 @@ def render_daily_total_chart(dates: list[str], totals: list[float], average: flo
             labelAngle=0,
             grid=False,
             # Whole days only, about eight labels at most.
-            tickCount={"interval": "day", "step": max(1, -(-len(dates) // 8))},
+            tickCount={"interval": "day", "step": max(1, -(-len(data) // 8))},
             **axis_style,
         ),
     )
     y = alt.Y(
-        "Total:Q",
-        title="Car cleaners",
+        f"{value_column}:Q",
+        title=axis_title,
         scale=alt.Scale(zero=True),
         axis=alt.Axis(tickCount=5, **axis_style),
     )
     tooltip = [
         alt.Tooltip("Date:T", title="Date", format="%a, %d %b %Y"),
-        alt.Tooltip("Total:Q", title="Car cleaners", format=".0f"),
+        alt.Tooltip(f"{value_column}:Q", title=axis_title, format=value_format),
+        *(extra_tooltips or []),
     ]
     hover = alt.selection_point(
         fields=["Date"], nearest=True, on="pointerover", empty=False, clear="pointerout"
@@ -228,8 +233,20 @@ def filter_hub_totals(
     return metrics
 
 
+def count_started_hubs(metrics: pd.DataFrame, date_columns: list[str]) -> pd.Series:
+    """Count, per date, the hubs that have started by that date.
+
+    A hub starts on the first date it has any car cleaner, and counts from then
+    on, including later days with none. Hubs that never had one never count.
+    Pass every available date, not just the selected ones, or start dates shift.
+    """
+    ordered = sorted(date_columns)
+    present = metrics[ordered].apply(pd.to_numeric, errors="coerce").fillna(0) > 0
+    return present.cummax(axis=1).sum()
+
+
 def render_daily_totals(metrics: pd.DataFrame, city_by_hub: dict[str, str]) -> None:
-    """Day tab: chart of the daily total across the selected hubs."""
+    """Day tab: daily car cleaners, and car cleaners per started hub."""
     metrics = filter_hub_totals(metrics, city_by_hub, "day")
     if metrics is None:
         return
@@ -247,10 +264,32 @@ def render_daily_totals(metrics: pd.DataFrame, city_by_hub: dict[str, str]) -> N
     daily_sums = (
         metrics[date_columns].apply(pd.to_numeric, errors="coerce").fillna(0).sum()
     )
-    render_daily_total_chart(
-        date_columns,
-        [float(value) for value in daily_sums],
-        round(float(daily_sums.mean()), 1),
+    started_hubs = count_started_hubs(metrics, all_date_columns)[date_columns]
+    daily = pd.DataFrame(
+        {
+            "Date": pd.to_datetime(date_columns),
+            "Total": daily_sums.to_numpy(dtype=float),
+            "Hubs": started_hubs.to_numpy(dtype=float),
+        }
+    )
+    render_daily_line_chart(daily, "Total", "Car cleaners", ".0f")
+
+    st.subheader("Number of Car Cleaners per Hub")
+    # Before any selected hub has started there is nothing to divide by.
+    per_hub = daily[daily["Hubs"] > 0].copy()
+    if per_hub.empty:
+        st.info("None of the selected hubs had started by these dates.")
+        return
+    per_hub["PerHub"] = per_hub["Total"] / per_hub["Hubs"]
+    render_daily_line_chart(
+        per_hub,
+        "PerHub",
+        "Car cleaners per hub",
+        ".2f",
+        [
+            alt.Tooltip("Total:Q", title="Car cleaners", format=".0f"),
+            alt.Tooltip("Hubs:Q", title="Hubs started", format=".0f"),
+        ],
     )
 
 
