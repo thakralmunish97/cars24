@@ -1,4 +1,5 @@
 import base64
+import html
 from datetime import date
 from pathlib import Path
 
@@ -776,7 +777,6 @@ def render_scheduled_shifts(
     selected = shifts[shifts["Store ID"].astype(str).str.strip().isin(store_ids)]
     roles = selected["Role"].fillna("").astype(str).str.strip().str.upper()
     date_labels = [format_date_header(column) for column in shift_dates]
-    average_column = "Average"
     # Every saved date, so the look-back can reach before the selected start date.
     all_shift_dates = sorted(column for column in shifts.columns if is_date_column(column))
     for role in SHIFT_ROLES:
@@ -795,39 +795,122 @@ def render_scheduled_shifts(
             .max()
             .T.astype(bool)
         )
-        blackout_hubs = ((role_history == 0) & recently_active)[shift_dates].sum()
+        is_blackout = ((role_history == 0) & recently_active)[shift_dates]
+        blackout_hubs = is_blackout.sum()
+        hub_names = selected.loc[roles == role, "Hub Name"].fillna("").astype(str)
+        blackout_names = {
+            column: sorted(
+                short_hub_name(name) for name in hub_names[is_blackout[column]]
+            )
+            for column in shift_dates
+        }
         daily_sums = role_shifts.sum()
-        table = pd.DataFrame(
-            [
-                {
-                    "Scheduled Shifts": label,
-                    average_column: round(float(values.mean()), 1),
-                    **dict(zip(date_labels, values.to_numpy(dtype=float))),
-                }
-                for label, values in [
-                    ("Number of Blackout Hubs", blackout_hubs),
-                    ("Scheduled Shifts", daily_sums),
-                ]
-            ]
-        )
-        styled_table = table.style.format(
-            {average_column: "{:.1f}", **{label: "{:.0f}" for label in date_labels}}
-        )
         st.subheader(role)
-        st.dataframe(
-            styled_table,
-            hide_index=True,
-            use_container_width=True,
-            column_config={
-                average_column: st.column_config.Column(
-                    average_column,
-                    help="Daily average over the selected dates. Blackout hubs are "
-                    f"selected hubs with no {role} shifts scheduled that day; hubs "
-                    f"with none in the last {BLACKOUT_LOOKBACK_DAYS} days are not "
-                    "functioning and are left out.",
-                ),
-            },
+        st.html(
+            shift_table_html(
+                date_labels,
+                blackout_hubs.to_numpy(dtype=float),
+                [blackout_names[column] for column in shift_dates],
+                daily_sums.to_numpy(dtype=float),
+                role,
+            )
         )
+
+
+def short_hub_name(name: str) -> str:
+    """Drop the shared "Cars24 Hub," prefix so hub lists stay short."""
+    name = " ".join(name.split())
+    prefix = "cars24 hub,"
+    return name[len(prefix):].strip() if name.casefold().startswith(prefix) else name
+
+
+SHIFT_TABLE_CSS = """
+<style>
+.shift-table-wrap { overflow-x: auto; border: 1px solid rgba(49, 51, 63, 0.1);
+    border-radius: 0.5rem; }
+.shift-table { border-collapse: collapse; width: 100%; font-size: 14px;
+    font-family: "Source Sans Pro", sans-serif; }
+.shift-table th, .shift-table td { padding: 8px 10px; white-space: nowrap;
+    border-bottom: 1px solid rgba(49, 51, 63, 0.1);
+    border-right: 1px solid rgba(49, 51, 63, 0.1); }
+.shift-table th:last-child, .shift-table td:last-child { border-right: none; }
+.shift-table tr:last-child td { border-bottom: none; }
+.shift-table th { font-weight: 400; color: rgba(49, 51, 63, 0.6);
+    background: rgba(240, 242, 246, 0.6); text-align: right; }
+.shift-table th:first-child, .shift-table td:first-child { text-align: left; }
+.shift-table td { text-align: right; }
+.shift-table tr.blackout-list { display: none; }
+.shift-table tr:has(input:checked) + tr.blackout-list { display: table-row; }
+.shift-table tr.blackout-list td { vertical-align: top; text-align: left;
+    white-space: normal; min-width: 9rem; font-size: 13px; line-height: 1.5;
+    background: rgba(240, 242, 246, 0.35); }
+.shift-table label { cursor: pointer; user-select: none; }
+.shift-table label input { display: none; }
+.shift-table label::before { content: "\\25B8"; display: inline-block; width: 1em;
+    color: #1976D2; }
+.shift-table tr:has(input:checked) label::before { content: "\\25BE"; }
+</style>
+"""
+
+
+def shift_table_html(
+    date_labels: list[str],
+    blackout_counts,
+    blackout_names: list[list[str]],
+    scheduled,
+    role: str,
+) -> str:
+    """HTML table: blackout hubs (expandable to their names) and scheduled shifts.
+
+    A plain HTML table, because st.dataframe cannot hide a row behind an
+    expand control. The expand control is a hidden checkbox, so it needs no
+    JavaScript; it closes again whenever the page reruns.
+    """
+    average_help = html.escape(
+        "Daily average over the selected dates. Blackout hubs are selected hubs "
+        f"with no {role} shifts scheduled that day; hubs with none in the last "
+        f"{BLACKOUT_LOOKBACK_DAYS} days are not functioning and are left out.",
+        quote=True,
+    )
+
+    def number_cells(values) -> str:
+        average = float(values.mean()) if len(values) else 0.0
+        return f"<td>{average:.1f}</td>" + "".join(
+            f"<td>{value:.0f}</td>" for value in values
+        )
+
+    header = (
+        "<tr><th>Scheduled Shifts</th>"
+        f'<th title="{average_help}">Average</th>'
+        + "".join(f"<th>{html.escape(label)}</th>" for label in date_labels)
+        + "</tr>"
+    )
+    blackout_row = (
+        '<tr><td><label title="Show or hide the blackout hubs for each day">'
+        '<input type="checkbox">Number of Blackout Hubs</label></td>'
+        + number_cells(blackout_counts)
+        + "</tr>"
+    )
+    list_row = (
+        '<tr class="blackout-list"><td>Blackout Hubs</td><td></td>'
+        + "".join(
+            "<td>"
+            + ("<br>".join(html.escape(name) for name in names) if names else "None")
+            + "</td>"
+            for names in blackout_names
+        )
+        + "</tr>"
+    )
+    scheduled_row = "<tr><td>Scheduled Shifts</td>" + number_cells(scheduled) + "</tr>"
+    return (
+        SHIFT_TABLE_CSS
+        + '<div class="shift-table-wrap"><table class="shift-table">'
+        + header
+        + blackout_row
+        + list_row
+        + scheduled_row
+        + "</table></div>"
+    )
 
 
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
