@@ -8,7 +8,9 @@ Runs are incremental. The script reads the counts already saved in `data/Attenda
 
 Requests cover at most 31 dates each and are retried on timeouts and server errors. Progress is saved after every hub, with dates not yet pulled left blank, so if a long run (such as the first six-month backfill) stops partway, running the script again continues from where it stopped. The dashboard's `Day` tab shows the last seven dates.
 
-`streamlit_app.py` displays the hub list in a `Raw` tab, daily car cleaner metrics in a `Day` tab, and per-vendor seven-day average metrics in a `Vendor x Day` tab.
+`src/PullShifts.py` fetches daily scheduled shifts for every GS hub from the ProcessFlows roster trendline API and writes one row per hub (store ID, hub name, city, an `L7D` average, then daily counts) to `data/ScheduledShifts.csv`. It covers the same six-month window ending at D-1, requests at most 31 dates at a time, and, like the attendance script, only pulls dates that are not saved yet. It accepts the same `--refresh-days N` and `--full-refresh` options.
+
+`streamlit_app.py` displays the hub list in a `Raw` tab, daily car cleaner metrics in a `Day` tab, per-vendor seven-day average metrics in a `Vendor x Day` tab, and a `Scheduled Shifts` tab with one row of daily scheduled shifts for the selected hubs, after an `Average` column for the selected dates.
 
 ## Setup
 
@@ -16,6 +18,7 @@ Requests cover at most 31 dates each and are retried on timeouts and server erro
 2. Copy `.env.example` to `.env` and set `PROCESSFLOWS_COOKIE`.
 3. Run: `python3 src/PullStores.py`.
 4. Fetch attendance: `python3 src/PullAttendance.py`.
+5. Fetch scheduled shifts: `python3 src/PullShifts.py`.
 
 To view the dashboard locally, run `streamlit run streamlit_app.py` from the repository root.
 
