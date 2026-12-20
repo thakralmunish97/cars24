@@ -756,7 +756,7 @@ SHIFT_ROLES = ["CC", "MST", "SG", "HK"]
 def render_scheduled_shifts(
     shifts: pd.DataFrame | None, store_ids: set[str], date_columns: list[str]
 ) -> None:
-    """One table per role: daily scheduled shifts for the given hubs, after their average."""
+    """One table per role: daily blackout hubs and scheduled shifts for the given hubs, after their averages."""
     if shifts is None:
         st.info("No ScheduledShifts.csv yet. Run `python3 src/PullShifts.py` to fetch it.")
         return
@@ -777,19 +777,25 @@ def render_scheduled_shifts(
     date_labels = [format_date_header(column) for column in shift_dates]
     average_column = "Average"
     for role in SHIFT_ROLES:
-        daily_sums = (
+        role_shifts = (
             selected.loc[roles == role, shift_dates]
             .apply(pd.to_numeric, errors="coerce")
             .fillna(0)
-            .sum()
         )
+        # A blackout hub had no shifts of this role scheduled that day.
+        blackout_hubs = (role_shifts == 0).sum()
+        daily_sums = role_shifts.sum()
         table = pd.DataFrame(
             [
                 {
-                    "Scheduled Shifts": "Scheduled Shifts",
-                    average_column: round(float(daily_sums.mean()), 1),
-                    **dict(zip(date_labels, daily_sums.to_numpy(dtype=float))),
+                    "Scheduled Shifts": label,
+                    average_column: round(float(values.mean()), 1),
+                    **dict(zip(date_labels, values.to_numpy(dtype=float))),
                 }
+                for label, values in [
+                    ("Number of Blackout Hubs", blackout_hubs),
+                    ("Scheduled Shifts", daily_sums),
+                ]
             ]
         )
         styled_table = table.style.format(
@@ -803,7 +809,8 @@ def render_scheduled_shifts(
             column_config={
                 average_column: st.column_config.Column(
                     average_column,
-                    help=f"Average daily {role} scheduled shifts over the selected dates.",
+                    help="Daily average over the selected dates. Blackout hubs are "
+                    f"selected hubs with no {role} shifts scheduled that day.",
                 ),
             },
         )
