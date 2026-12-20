@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch daily shift counts (scheduled, fulfilled, present, on time, OTIF) per hub and role from the ProcessFlows roster, pulling only dates not already saved."""
+"""Fetch daily shift and task counts (scheduled, fulfilled, present, on time, OTIF, tasks assigned and completed) per hub and role from the ProcessFlows roster, pulling only dates not already saved."""
 
 from __future__ import annotations
 
@@ -37,6 +37,8 @@ METRICS = {
     "PRESENT_SHIFTS": "present",
     "ON_TIME_SHIFTS": "on_time",
     "OTIF_SHIFTS": "otif",
+    "TASKS_ASSIGNED": "tasks_assigned",
+    "TASKS_COMPLETED": "tasks_completed",
 }
 # Roles shown in the dashboard and their ProcessFlows role IDs, in display order.
 ROLES = {"CC": 9, "MST": 23, "SG": 10, "HK": 8}

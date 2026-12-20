@@ -833,12 +833,18 @@ def render_scheduled_shifts(
         fulfilled = hub_fulfilled.sum().reindex(shift_dates, fill_value=0)
         # Present shifts are the denominator for Adherence % and OTIF %, as in
         # ProcessFlows; they leave out walk-ins, which Fulfillment counts.
-        present, on_time, otif = (
+        present, on_time, otif, tasks_assigned, tasks_completed = (
             by_hub((roles == role) & (metric_names == metric))
             .sum()
             .reindex(shift_dates, fill_value=0)
             .to_numpy(dtype=float)
-            for metric in ("PRESENT_SHIFTS", "ON_TIME_SHIFTS", "OTIF_SHIFTS")
+            for metric in (
+                "PRESENT_SHIFTS",
+                "ON_TIME_SHIFTS",
+                "OTIF_SHIFTS",
+                "TASKS_ASSIGNED",
+                "TASKS_COMPLETED",
+            )
         )
         # Hubs above 100% fulfillment: more shifts fulfilled than scheduled.
         name_by_hub = (
@@ -872,6 +878,8 @@ def render_scheduled_shifts(
                 present,
                 on_time,
                 otif,
+                tasks_assigned,
+                tasks_completed,
                 role,
             )
         )
@@ -927,9 +935,11 @@ def shift_table_html(
     present,
     on_time,
     otif,
+    tasks_assigned,
+    tasks_completed,
     role: str,
 ) -> str:
-    """HTML table: blackout hubs, scheduled shifts, fulfillment, adherence and OTIF.
+    """HTML table: blackout hubs, scheduled shifts, fulfillment, adherence, OTIF and tasks.
 
     Number of Blackout Hubs expands to the blackout hubs for each day, and
     Fulfillment % expands to the hubs above 100% fulfillment.
@@ -943,7 +953,9 @@ def shift_table_html(
         f"with no {role} shifts scheduled that day; hubs with none in the last "
         f"{BLACKOUT_LOOKBACK_DAYS} days are not functioning and are left out. "
         "Each % here is the total over the selected dates: fulfilled over "
-        "scheduled shifts, and on-time or OTIF over present shifts.",
+        "scheduled shifts, on-time or OTIF over present shifts, and tasks "
+        "completed over tasks assigned. Tasks per present manpower is total "
+        "tasks assigned over total present shifts.",
         quote=True,
     )
 
@@ -1034,6 +1046,33 @@ def shift_table_html(
         + percentage_cells(otif, present)
         + "</tr>"
     )
+    def ratio_cells(numerators, denominators) -> str:
+        """Total over the selected dates first, then each day, to one decimal."""
+
+        def ratio(top: float, bottom: float) -> str:
+            return f"{top / bottom:.1f}" if bottom else "&ndash;"
+
+        total = ratio(float(sum(numerators)), float(sum(denominators)))
+        return f"<td>{total}</td>" + "".join(
+            f"<td>{ratio(float(top), float(bottom))}</td>"
+            for top, bottom in zip(numerators, denominators)
+        )
+
+    task_rows = (
+        "<tr><td>Tasks Assigned</td>"
+        + number_cells(tasks_assigned)
+        + "</tr>"
+        '<tr><td title="Tasks assigned divided by present shifts (walk-ins not '
+        'included)">Tasks Assigned per Present Manpower</td>'
+        + ratio_cells(tasks_assigned, present)
+        + "</tr>"
+        "<tr><td>Tasks Completed</td>"
+        + number_cells(tasks_completed)
+        + "</tr>"
+        '<tr><td title="Tasks completed divided by tasks assigned">Tasks Completed %</td>'
+        + percentage_cells(tasks_completed, tasks_assigned)
+        + "</tr>"
+    )
     return (
         SHIFT_TABLE_CSS
         + '<div class="shift-table-wrap"><table class="shift-table">'
@@ -1045,6 +1084,7 @@ def shift_table_html(
         + fulfillment_pct_row
         + over_row
         + adherence_rows
+        + task_rows
         + "</table></div>"
     )
 
