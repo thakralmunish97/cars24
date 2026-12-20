@@ -1,4 +1,5 @@
 import base64
+import html
 from datetime import date
 from pathlib import Path
 
@@ -13,6 +14,7 @@ DATA_DIR = PROJECT_ROOT / "data"
 CSV_PATH = DATA_DIR / "GSHubs.csv"
 ATTENDANCE_CSV_PATH = DATA_DIR / "AttendanceMetrics.csv"
 VENDORS_CSV_PATH = DATA_DIR / "fixed" / "Vendors.csv"
+SHIFTS_CSV_PATH = DATA_DIR / "ScheduledShifts.csv"
 ACCENT_BLUE = "#1976D2"
 RED_CMAP = LinearSegmentedColormap.from_list(
     "attendance_reds", ["#C62828", "#FDE0DD"]
@@ -245,8 +247,13 @@ def count_started_hubs(metrics: pd.DataFrame, date_columns: list[str]) -> pd.Ser
     return present.cummax(axis=1).sum()
 
 
-def render_daily_totals(metrics: pd.DataFrame, city_by_hub: dict[str, str]) -> None:
-    """Day tab: daily car cleaners, and car cleaners per started hub."""
+def render_daily_totals(
+    metrics: pd.DataFrame,
+    city_by_hub: dict[str, str],
+    shifts: pd.DataFrame | None,
+    store_id_by_hub: dict[str, str],
+) -> None:
+    """Day tab: scheduled shifts by role, daily car cleaners, and car cleaners per started hub."""
     metrics = filter_hub_totals(metrics, city_by_hub, "day")
     if metrics is None:
         return
@@ -254,6 +261,11 @@ def render_daily_totals(metrics: pd.DataFrame, city_by_hub: dict[str, str]) -> N
     date_columns = select_date_columns(all_date_columns, "day")
     if date_columns is None:
         return
+    store_ids = {
+        store_id_by_hub[hub] for hub in metrics["Hub Name"] if hub in store_id_by_hub
+    }
+    render_scheduled_shifts(shifts, store_ids, date_columns)
+
     st.subheader("Number of Car Cleaners")
     if metrics.empty:
         st.info("No hub metrics match the selected filters.")
@@ -279,18 +291,19 @@ def render_daily_totals(metrics: pd.DataFrame, city_by_hub: dict[str, str]) -> N
     per_hub = daily[daily["Hubs"] > 0].copy()
     if per_hub.empty:
         st.info("None of the selected hubs had started by these dates.")
-        return
-    per_hub["PerHub"] = per_hub["Total"] / per_hub["Hubs"]
-    render_daily_line_chart(
-        per_hub,
-        "PerHub",
-        "Car cleaners per hub",
-        ".2f",
-        [
-            alt.Tooltip("Total:Q", title="Car cleaners", format=".0f"),
-            alt.Tooltip("Hubs:Q", title="Hubs started", format=".0f"),
-        ],
-    )
+    else:
+        per_hub["PerHub"] = per_hub["Total"] / per_hub["Hubs"]
+        render_daily_line_chart(
+            per_hub,
+            "PerHub",
+            "Car cleaners per hub",
+            ".2f",
+            [
+                alt.Tooltip("Total:Q", title="Car cleaners", format=".0f"),
+                alt.Tooltip("Hubs:Q", title="Hubs started", format=".0f"),
+            ],
+        )
+
 
 
 HR_ONE_CODE = "HRONE"
@@ -738,6 +751,168 @@ def render_vendor_day(
     )
 
 
+SHIFT_ROLES = ["CC", "MST", "SG", "HK"]
+BLACKOUT_LOOKBACK_DAYS = 7
+
+
+def render_scheduled_shifts(
+    shifts: pd.DataFrame | None, store_ids: set[str], date_columns: list[str]
+) -> None:
+    """One table per role: daily blackout hubs and scheduled shifts for the given hubs, after their averages."""
+    if shifts is None:
+        st.info("No ScheduledShifts.csv yet. Run `python3 src/PullShifts.py` to fetch it.")
+        return
+    missing_columns = {"Store ID", "Role"}.difference(shifts.columns)
+    if missing_columns:
+        st.error(
+            "ScheduledShifts.csv is missing columns: "
+            f"{', '.join(sorted(missing_columns))}. "
+            "Run `python3 src/PullShifts.py --full-refresh` to rebuild it."
+        )
+        return
+    shift_dates = [column for column in date_columns if column in shifts.columns]
+    if not shift_dates:
+        st.info("ScheduledShifts.csv has no data for the selected dates.")
+        return
+    selected = shifts[shifts["Store ID"].astype(str).str.strip().isin(store_ids)]
+    roles = selected["Role"].fillna("").astype(str).str.strip().str.upper()
+    date_labels = [format_date_header(column) for column in shift_dates]
+    # Every saved date, so the look-back can reach before the selected start date.
+    all_shift_dates = sorted(column for column in shifts.columns if is_date_column(column))
+    for role in SHIFT_ROLES:
+        role_history = (
+            selected.loc[roles == role, all_shift_dates]
+            .apply(pd.to_numeric, errors="coerce")
+            .fillna(0)
+        )
+        role_shifts = role_history[shift_dates]
+        # A blackout hub had no shifts of this role scheduled that day but had
+        # some in the BLACKOUT_LOOKBACK_DAYS days ending that day. A hub with
+        # none in all of those days is not functioning and is not counted.
+        recently_active = (
+            (role_history > 0)
+            .T.rolling(BLACKOUT_LOOKBACK_DAYS, min_periods=1)
+            .max()
+            .T.astype(bool)
+        )
+        is_blackout = ((role_history == 0) & recently_active)[shift_dates]
+        blackout_hubs = is_blackout.sum()
+        hub_names = selected.loc[roles == role, "Hub Name"].fillna("").astype(str)
+        blackout_names = {
+            column: sorted(
+                short_hub_name(name) for name in hub_names[is_blackout[column]]
+            )
+            for column in shift_dates
+        }
+        daily_sums = role_shifts.sum()
+        st.subheader(role)
+        st.html(
+            shift_table_html(
+                date_labels,
+                blackout_hubs.to_numpy(dtype=float),
+                [blackout_names[column] for column in shift_dates],
+                daily_sums.to_numpy(dtype=float),
+                role,
+            )
+        )
+
+
+def short_hub_name(name: str) -> str:
+    """Drop the shared "Cars24 Hub," prefix so hub lists stay short."""
+    name = " ".join(name.split())
+    prefix = "cars24 hub,"
+    return name[len(prefix):].strip() if name.casefold().startswith(prefix) else name
+
+
+SHIFT_TABLE_CSS = """
+<style>
+.shift-table-wrap { overflow-x: auto; border: 1px solid rgba(49, 51, 63, 0.1);
+    border-radius: 0.5rem; }
+.shift-table { border-collapse: collapse; width: 100%; font-size: 14px;
+    font-family: "Source Sans Pro", sans-serif; }
+.shift-table th, .shift-table td { padding: 8px 10px; white-space: nowrap;
+    border-bottom: 1px solid rgba(49, 51, 63, 0.1);
+    border-right: 1px solid rgba(49, 51, 63, 0.1); }
+.shift-table th:last-child, .shift-table td:last-child { border-right: none; }
+.shift-table tr:last-child td { border-bottom: none; }
+.shift-table th { font-weight: 400; color: rgba(49, 51, 63, 0.6);
+    background: rgba(240, 242, 246, 0.6); text-align: right; }
+.shift-table th:first-child, .shift-table td:first-child { text-align: left; }
+.shift-table td { text-align: right; }
+.shift-table tr.blackout-list { display: none; }
+.shift-table tr:has(input:checked) + tr.blackout-list { display: table-row; }
+.shift-table tr.blackout-list td { vertical-align: top; text-align: left;
+    white-space: normal; min-width: 9rem; font-size: 13px; line-height: 1.5;
+    background: rgba(240, 242, 246, 0.35); }
+.shift-table label { cursor: pointer; user-select: none; }
+.shift-table label input { display: none; }
+.shift-table label::before { content: "\\25B8"; display: inline-block; width: 1em;
+    color: #1976D2; }
+.shift-table tr:has(input:checked) label::before { content: "\\25BE"; }
+</style>
+"""
+
+
+def shift_table_html(
+    date_labels: list[str],
+    blackout_counts,
+    blackout_names: list[list[str]],
+    scheduled,
+    role: str,
+) -> str:
+    """HTML table: blackout hubs (expandable to their names) and scheduled shifts.
+
+    A plain HTML table, because st.dataframe cannot hide a row behind an
+    expand control. The expand control is a hidden checkbox, so it needs no
+    JavaScript; it closes again whenever the page reruns.
+    """
+    average_help = html.escape(
+        "Daily average over the selected dates. Blackout hubs are selected hubs "
+        f"with no {role} shifts scheduled that day; hubs with none in the last "
+        f"{BLACKOUT_LOOKBACK_DAYS} days are not functioning and are left out.",
+        quote=True,
+    )
+
+    def number_cells(values) -> str:
+        average = float(values.mean()) if len(values) else 0.0
+        return f"<td>{average:.1f}</td>" + "".join(
+            f"<td>{value:.0f}</td>" for value in values
+        )
+
+    header = (
+        "<tr><th>Scheduled Shifts</th>"
+        f'<th title="{average_help}">Average</th>'
+        + "".join(f"<th>{html.escape(label)}</th>" for label in date_labels)
+        + "</tr>"
+    )
+    blackout_row = (
+        '<tr><td><label title="Show or hide the blackout hubs for each day">'
+        '<input type="checkbox">Number of Blackout Hubs</label></td>'
+        + number_cells(blackout_counts)
+        + "</tr>"
+    )
+    list_row = (
+        '<tr class="blackout-list"><td>Blackout Hubs</td><td></td>'
+        + "".join(
+            "<td>"
+            + ("<br>".join(html.escape(name) for name in names) if names else "None")
+            + "</td>"
+            for names in blackout_names
+        )
+        + "</tr>"
+    )
+    scheduled_row = "<tr><td>Scheduled Shifts</td>" + number_cells(scheduled) + "</tr>"
+    return (
+        SHIFT_TABLE_CSS
+        + '<div class="shift-table-wrap"><table class="shift-table">'
+        + header
+        + blackout_row
+        + list_row
+        + scheduled_row
+        + "</table></div>"
+    )
+
+
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
 st.title("Cars24 Dashboard")
 
@@ -872,10 +1047,26 @@ with daily_total_tab:
         try:
             daily_metrics = pd.read_csv(ATTENDANCE_CSV_PATH)
             daily_city_by_hub = load_city_by_hub()
+            daily_hub_ids = pd.read_csv(CSV_PATH, usecols=["Hub Name", "Store ID"], dtype=str)
+            daily_shifts = (
+                pd.read_csv(SHIFTS_CSV_PATH, dtype={"Store ID": str})
+                if SHIFTS_CSV_PATH.exists()
+                else None
+            )
         except Exception as exc:
-            st.error(f"Could not load attendance metrics or hub cities: {exc}")
+            st.error(f"Could not load attendance metrics, hubs or scheduled shifts: {exc}")
         else:
-            render_daily_totals(daily_metrics, daily_city_by_hub)
+            render_daily_totals(
+                daily_metrics,
+                daily_city_by_hub,
+                daily_shifts,
+                dict(
+                    zip(
+                        daily_hub_ids["Hub Name"],
+                        daily_hub_ids["Store ID"].fillna("").str.strip(),
+                    )
+                ),
+            )
 
 with day_vendor_tab:
     if not ATTENDANCE_CSV_PATH.exists():
@@ -922,4 +1113,3 @@ with vendor_day_tab:
                 vendor_day_hubs["City"].fillna("").astype(str).str.strip()
             )
             render_vendor_day(vendor_day_metrics, vendor_day_hubs, vendor_lookup)
-
