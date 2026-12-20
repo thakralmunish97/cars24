@@ -751,6 +751,7 @@ def render_vendor_day(
 
 
 SHIFT_ROLES = ["CC", "MST", "SG", "HK"]
+BLACKOUT_LOOKBACK_DAYS = 7
 
 
 def render_scheduled_shifts(
@@ -776,14 +777,25 @@ def render_scheduled_shifts(
     roles = selected["Role"].fillna("").astype(str).str.strip().str.upper()
     date_labels = [format_date_header(column) for column in shift_dates]
     average_column = "Average"
+    # Every saved date, so the look-back can reach before the selected start date.
+    all_shift_dates = sorted(column for column in shifts.columns if is_date_column(column))
     for role in SHIFT_ROLES:
-        role_shifts = (
-            selected.loc[roles == role, shift_dates]
+        role_history = (
+            selected.loc[roles == role, all_shift_dates]
             .apply(pd.to_numeric, errors="coerce")
             .fillna(0)
         )
-        # A blackout hub had no shifts of this role scheduled that day.
-        blackout_hubs = (role_shifts == 0).sum()
+        role_shifts = role_history[shift_dates]
+        # A blackout hub had no shifts of this role scheduled that day but had
+        # some in the BLACKOUT_LOOKBACK_DAYS days ending that day. A hub with
+        # none in all of those days is not functioning and is not counted.
+        recently_active = (
+            (role_history > 0)
+            .T.rolling(BLACKOUT_LOOKBACK_DAYS, min_periods=1)
+            .max()
+            .T.astype(bool)
+        )
+        blackout_hubs = ((role_history == 0) & recently_active)[shift_dates].sum()
         daily_sums = role_shifts.sum()
         table = pd.DataFrame(
             [
@@ -810,7 +822,9 @@ def render_scheduled_shifts(
                 average_column: st.column_config.Column(
                     average_column,
                     help="Daily average over the selected dates. Blackout hubs are "
-                    f"selected hubs with no {role} shifts scheduled that day.",
+                    f"selected hubs with no {role} shifts scheduled that day; hubs "
+                    f"with none in the last {BLACKOUT_LOOKBACK_DAYS} days are not "
+                    "functioning and are left out.",
                 ),
             },
         )
