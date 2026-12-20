@@ -776,12 +776,19 @@ def render_scheduled_shifts(
         return
     selected = shifts[shifts["Store ID"].astype(str).str.strip().isin(store_ids)]
     roles = selected["Role"].fillna("").astype(str).str.strip().str.upper()
+    # Files from before fulfilled shifts were saved have no metric column.
+    metric_names = (
+        selected["metric"].fillna("").astype(str).str.strip().str.upper()
+        if "metric" in selected.columns
+        else pd.Series("SCHEDULED_SHIFTS", index=selected.index)
+    )
     date_labels = [format_date_header(column) for column in shift_dates]
     # Every saved date, so the look-back can reach before the selected start date.
     all_shift_dates = sorted(column for column in shifts.columns if is_date_column(column))
     for role in SHIFT_ROLES:
+        is_scheduled = (roles == role) & (metric_names == "SCHEDULED_SHIFTS")
         role_history = (
-            selected.loc[roles == role, all_shift_dates]
+            selected.loc[is_scheduled, all_shift_dates]
             .apply(pd.to_numeric, errors="coerce")
             .fillna(0)
         )
@@ -797,7 +804,7 @@ def render_scheduled_shifts(
         )
         is_blackout = ((role_history == 0) & recently_active)[shift_dates]
         blackout_hubs = is_blackout.sum()
-        hub_names = selected.loc[roles == role, "Hub Name"].fillna("").astype(str)
+        hub_names = selected.loc[is_scheduled, "Hub Name"].fillna("").astype(str)
         blackout_names = {
             column: sorted(
                 short_hub_name(name) for name in hub_names[is_blackout[column]]
@@ -805,6 +812,13 @@ def render_scheduled_shifts(
             for column in shift_dates
         }
         daily_sums = role_shifts.sum()
+        fulfilled = (
+            selected.loc[(roles == role) & (metric_names == "FULFILLED_SHIFTS"), shift_dates]
+            .apply(pd.to_numeric, errors="coerce")
+            .fillna(0)
+            .sum()
+            .reindex(shift_dates, fill_value=0)
+        )
         st.subheader(role)
         st.html(
             shift_table_html(
@@ -812,6 +826,7 @@ def render_scheduled_shifts(
                 blackout_hubs.to_numpy(dtype=float),
                 [blackout_names[column] for column in shift_dates],
                 daily_sums.to_numpy(dtype=float),
+                fulfilled.to_numpy(dtype=float),
                 role,
             )
         )
@@ -858,9 +873,10 @@ def shift_table_html(
     blackout_counts,
     blackout_names: list[list[str]],
     scheduled,
+    fulfilled,
     role: str,
 ) -> str:
-    """HTML table: blackout hubs (expandable to their names) and scheduled shifts.
+    """HTML table: blackout hubs (expandable to their names), scheduled and fulfilled shifts.
 
     A plain HTML table, because st.dataframe cannot hide a row behind an
     expand control. The expand control is a hidden checkbox, so it needs no
@@ -869,7 +885,8 @@ def shift_table_html(
     average_help = html.escape(
         "Daily average over the selected dates. Blackout hubs are selected hubs "
         f"with no {role} shifts scheduled that day; hubs with none in the last "
-        f"{BLACKOUT_LOOKBACK_DAYS} days are not functioning and are left out.",
+        f"{BLACKOUT_LOOKBACK_DAYS} days are not functioning and are left out. "
+        "Fulfillment % here is total fulfilled over total scheduled shifts.",
         quote=True,
     )
 
@@ -902,6 +919,22 @@ def shift_table_html(
         + "</tr>"
     )
     scheduled_row = "<tr><td>Scheduled Shifts</td>" + number_cells(scheduled) + "</tr>"
+    fulfillment_row = "<tr><td>Fulfillment</td>" + number_cells(fulfilled) + "</tr>"
+
+    def percentage(numerator: float, denominator: float) -> str:
+        return f"{numerator / denominator:.1%}" if denominator else "&ndash;"
+
+    # Fulfillment % is fulfilled shifts over scheduled shifts. The average is
+    # over all selected dates together, so busy days weigh more.
+    fulfillment_pct_row = (
+        '<tr><td title="Fulfilled shifts divided by scheduled shifts">Fulfillment %</td>'
+        f"<td>{percentage(float(fulfilled.sum()), float(scheduled.sum()))}</td>"
+        + "".join(
+            f"<td>{percentage(float(done), float(planned))}</td>"
+            for done, planned in zip(fulfilled, scheduled)
+        )
+        + "</tr>"
+    )
     return (
         SHIFT_TABLE_CSS
         + '<div class="shift-table-wrap"><table class="shift-table">'
@@ -909,6 +942,8 @@ def shift_table_html(
         + blackout_row
         + list_row
         + scheduled_row
+        + fulfillment_row
+        + fulfillment_pct_row
         + "</table></div>"
     )
 
