@@ -919,7 +919,7 @@ def shift_table_html(
     """HTML table: blackout hubs, scheduled shifts, fulfillment and fulfillment %.
 
     Number of Blackout Hubs expands to the blackout hubs for each day, and
-    Fulfillment expands to the hubs above 100% fulfillment, below Fulfillment %.
+    Fulfillment % expands to the hubs above 100% fulfillment.
 
     A plain HTML table, because st.dataframe cannot hide a row behind an
     expand control. The expand control is a hidden checkbox, so it needs no
@@ -966,13 +966,7 @@ def shift_table_html(
         + "</tr>"
     )
     scheduled_row = "<tr><td>Scheduled Shifts</td>" + number_cells(scheduled) + "</tr>"
-    fulfillment_row = (
-        '<tr class="over-toggle"><td>'
-        '<label title="Show or hide the hubs above 100% fulfillment for each day">'
-        '<input type="checkbox">Fulfillment</label></td>'
-        + number_cells(fulfilled)
-        + "</tr>"
-    )
+    fulfillment_row = "<tr><td>Fulfillment</td>" + number_cells(fulfilled) + "</tr>"
     over_row = (
         '<tr class="hub-list over-list"><td>Hubs Above 100% Fulfillment</td><td></td>'
         + "".join(
@@ -996,7 +990,10 @@ def shift_table_html(
     # Fulfillment % is fulfilled shifts over scheduled shifts. The average is
     # over all selected dates together, so busy days weigh more.
     fulfillment_pct_row = (
-        '<tr><td title="Fulfilled shifts divided by scheduled shifts">Fulfillment %</td>'
+        '<tr class="over-toggle"><td>'
+        '<label title="Fulfilled shifts divided by scheduled shifts. Click to show or '
+        'hide the hubs above 100% fulfillment for each day.">'
+        '<input type="checkbox">Fulfillment %</label></td>'
         f"<td>{percentage(float(fulfilled.sum()), float(scheduled.sum()))}</td>"
         + "".join(
             f"<td>{percentage(float(done), float(planned))}</td>"
