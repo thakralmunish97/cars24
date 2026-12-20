@@ -10,7 +10,7 @@ Requests cover at most 31 dates each and are retried on timeouts and server erro
 
 `src/PullShifts.py` fetches daily scheduled shifts for every GS hub from the ProcessFlows roster trendline API, separately for the CC, MST, SG and HK roles (ProcessFlows role IDs 9, 23, 10 and 8), and writes one row per hub and role (store ID, hub name, city, role, an `L7D` average, then daily counts) to `data/ScheduledShifts.csv`. It covers the same six-month window ending at D-1, requests at most 31 dates at a time, and, like the attendance script, only pulls dates that are not saved yet. It accepts the same `--refresh-days N` and `--full-refresh` options.
 
-`streamlit_app.py` displays the hub list in a `Raw` tab, daily car cleaner metrics in a `Day` tab, and per-vendor seven-day average metrics in a `Vendor x Day` tab. Above its charts, the `Day` tab has one scheduled shifts table each for CC, MST, SG and HK: one row of daily scheduled shifts for the selected hubs, after an `Average` column for the selected dates.
+`streamlit_app.py` displays the hub list in a `Raw` tab, daily car cleaner metrics in a `Day` tab, and per-vendor seven-day average metrics in a `Vendor x Day` tab. Above its charts, the `Day` tab has one scheduled shifts table each for CC, MST, SG and HK. Each has a `Number of Blackout Hubs` row (selected hubs with no shifts of that role scheduled that day) and a `Scheduled Shifts` row (daily scheduled shifts for the selected hubs), with an `Average` column for the selected dates before the daily values.
 
 ## Setup
 
