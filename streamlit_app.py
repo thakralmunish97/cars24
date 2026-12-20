@@ -776,12 +776,19 @@ def render_scheduled_shifts(
         return
     selected = shifts[shifts["Store ID"].astype(str).str.strip().isin(store_ids)]
     roles = selected["Role"].fillna("").astype(str).str.strip().str.upper()
+    # Files from before fulfilled shifts were saved have no metric column.
+    metric_names = (
+        selected["metric"].fillna("").astype(str).str.strip().str.upper()
+        if "metric" in selected.columns
+        else pd.Series("SCHEDULED_SHIFTS", index=selected.index)
+    )
     date_labels = [format_date_header(column) for column in shift_dates]
     # Every saved date, so the look-back can reach before the selected start date.
     all_shift_dates = sorted(column for column in shifts.columns if is_date_column(column))
     for role in SHIFT_ROLES:
+        is_scheduled = (roles == role) & (metric_names == "SCHEDULED_SHIFTS")
         role_history = (
-            selected.loc[roles == role, all_shift_dates]
+            selected.loc[is_scheduled, all_shift_dates]
             .apply(pd.to_numeric, errors="coerce")
             .fillna(0)
         )
@@ -797,7 +804,7 @@ def render_scheduled_shifts(
         )
         is_blackout = ((role_history == 0) & recently_active)[shift_dates]
         blackout_hubs = is_blackout.sum()
-        hub_names = selected.loc[roles == role, "Hub Name"].fillna("").astype(str)
+        hub_names = selected.loc[is_scheduled, "Hub Name"].fillna("").astype(str)
         blackout_names = {
             column: sorted(
                 short_hub_name(name) for name in hub_names[is_blackout[column]]
@@ -805,6 +812,45 @@ def render_scheduled_shifts(
             for column in shift_dates
         }
         daily_sums = role_shifts.sum()
+        is_fulfilled = (roles == role) & (metric_names == "FULFILLED_SHIFTS")
+
+        def by_hub(rows: pd.Series) -> pd.DataFrame:
+            frame = selected.loc[rows, ["Store ID", *shift_dates]].copy()
+            frame["Store ID"] = frame["Store ID"].astype(str).str.strip()
+            return (
+                frame.set_index("Store ID")[shift_dates]
+                .apply(pd.to_numeric, errors="coerce")
+                .fillna(0)
+                .groupby(level=0)
+                .sum()
+            )
+
+        hub_scheduled = by_hub(is_scheduled)
+        hub_fulfilled = by_hub(is_fulfilled)
+        hub_ids = hub_scheduled.index.union(hub_fulfilled.index)
+        hub_scheduled = hub_scheduled.reindex(hub_ids, fill_value=0)
+        hub_fulfilled = hub_fulfilled.reindex(hub_ids, fill_value=0)
+        fulfilled = hub_fulfilled.sum().reindex(shift_dates, fill_value=0)
+        # Hubs above 100% fulfillment: more shifts fulfilled than scheduled.
+        name_by_hub = (
+            selected.assign(**{"Store ID": selected["Store ID"].astype(str).str.strip()})
+            .drop_duplicates("Store ID")
+            .set_index("Store ID")["Hub Name"]
+            .fillna("")
+            .astype(str)
+        )
+        is_over = hub_fulfilled > hub_scheduled
+        over_names = [
+            sorted(
+                (
+                    short_hub_name(name_by_hub.get(store_id, store_id)),
+                    f"{hub_fulfilled.at[store_id, column]:.0f} of "
+                    f"{hub_scheduled.at[store_id, column]:.0f}",
+                )
+                for store_id in hub_ids[is_over[column].to_numpy()]
+            )
+            for column in shift_dates
+        ]
         st.subheader(role)
         st.html(
             shift_table_html(
@@ -812,6 +858,8 @@ def render_scheduled_shifts(
                 blackout_hubs.to_numpy(dtype=float),
                 [blackout_names[column] for column in shift_dates],
                 daily_sums.to_numpy(dtype=float),
+                fulfilled.to_numpy(dtype=float),
+                over_names,
                 role,
             )
         )
@@ -835,15 +883,21 @@ SHIFT_TABLE_CSS = """
     border-right: 1px solid rgba(49, 51, 63, 0.1); }
 .shift-table th:last-child, .shift-table td:last-child { border-right: none; }
 .shift-table tr:last-child td { border-bottom: none; }
+.shift-table tr.over-toggle:not(:has(input:checked)) ~ tr:nth-last-child(2) td {
+    border-bottom: none; }
 .shift-table th { font-weight: 400; color: rgba(49, 51, 63, 0.6);
     background: rgba(240, 242, 246, 0.6); text-align: right; }
 .shift-table th:first-child, .shift-table td:first-child { text-align: left; }
 .shift-table td { text-align: right; }
-.shift-table tr.blackout-list { display: none; }
-.shift-table tr:has(input:checked) + tr.blackout-list { display: table-row; }
-.shift-table tr.blackout-list td { vertical-align: top; text-align: left;
+.shift-table tr.hub-list { display: none; }
+.shift-table tr.blackout-toggle:has(input:checked) ~ tr.blackout-list,
+.shift-table tr.over-toggle:has(input:checked) ~ tr.over-list { display: table-row; }
+.shift-table tr.hub-list td { vertical-align: top; text-align: left;
     white-space: normal; min-width: 9rem; font-size: 13px; line-height: 1.5;
     background: rgba(240, 242, 246, 0.35); }
+.shift-table tr.hub-list ol { margin: 0; padding-left: 1.4em; }
+.shift-table tr.hub-list li { margin: 0; }
+.shift-table tr.hub-list .hub-count { color: rgba(49, 51, 63, 0.6); }
 .shift-table label { cursor: pointer; user-select: none; }
 .shift-table label input { display: none; }
 .shift-table label::before { content: "\\25B8"; display: inline-block; width: 1em;
@@ -858,9 +912,14 @@ def shift_table_html(
     blackout_counts,
     blackout_names: list[list[str]],
     scheduled,
+    fulfilled,
+    over_names: list[list[tuple[str, str]]],
     role: str,
 ) -> str:
-    """HTML table: blackout hubs (expandable to their names) and scheduled shifts.
+    """HTML table: blackout hubs, scheduled shifts, fulfillment and fulfillment %.
+
+    Number of Blackout Hubs expands to the blackout hubs for each day, and
+    Fulfillment % expands to the hubs above 100% fulfillment.
 
     A plain HTML table, because st.dataframe cannot hide a row behind an
     expand control. The expand control is a hidden checkbox, so it needs no
@@ -869,7 +928,8 @@ def shift_table_html(
     average_help = html.escape(
         "Daily average over the selected dates. Blackout hubs are selected hubs "
         f"with no {role} shifts scheduled that day; hubs with none in the last "
-        f"{BLACKOUT_LOOKBACK_DAYS} days are not functioning and are left out.",
+        f"{BLACKOUT_LOOKBACK_DAYS} days are not functioning and are left out. "
+        "Fulfillment % here is total fulfilled over total scheduled shifts.",
         quote=True,
     )
 
@@ -885,23 +945,62 @@ def shift_table_html(
         + "".join(f"<th>{html.escape(label)}</th>" for label in date_labels)
         + "</tr>"
     )
+    def numbered_list(items: list[str]) -> str:
+        if not items:
+            return "None"
+        return "<ol>" + "".join(f"<li>{item}</li>" for item in items) + "</ol>"
+
     blackout_row = (
-        '<tr><td><label title="Show or hide the blackout hubs for each day">'
+        '<tr class="blackout-toggle"><td>'
+        '<label title="Show or hide the blackout hubs for each day">'
         '<input type="checkbox">Number of Blackout Hubs</label></td>'
         + number_cells(blackout_counts)
         + "</tr>"
     )
     list_row = (
-        '<tr class="blackout-list"><td>Blackout Hubs</td><td></td>'
+        '<tr class="hub-list blackout-list"><td>Blackout Hubs</td><td></td>'
         + "".join(
-            "<td>"
-            + ("<br>".join(html.escape(name) for name in names) if names else "None")
-            + "</td>"
+            "<td>" + numbered_list([html.escape(name) for name in names]) + "</td>"
             for names in blackout_names
         )
         + "</tr>"
     )
     scheduled_row = "<tr><td>Scheduled Shifts</td>" + number_cells(scheduled) + "</tr>"
+    fulfillment_row = "<tr><td>Fulfillment</td>" + number_cells(fulfilled) + "</tr>"
+    over_row = (
+        '<tr class="hub-list over-list"><td>Hubs Above 100% Fulfillment</td><td></td>'
+        + "".join(
+            "<td>"
+            + numbered_list(
+                [
+                    f"{html.escape(name)} "
+                    f'<span class="hub-count">({html.escape(count)})</span>'
+                    for name, count in hubs
+                ]
+            )
+            + "</td>"
+            for hubs in over_names
+        )
+        + "</tr>"
+    )
+
+    def percentage(numerator: float, denominator: float) -> str:
+        return f"{numerator / denominator:.1%}" if denominator else "&ndash;"
+
+    # Fulfillment % is fulfilled shifts over scheduled shifts. The average is
+    # over all selected dates together, so busy days weigh more.
+    fulfillment_pct_row = (
+        '<tr class="over-toggle"><td>'
+        '<label title="Fulfilled shifts divided by scheduled shifts. Click to show or '
+        'hide the hubs above 100% fulfillment for each day.">'
+        '<input type="checkbox">Fulfillment %</label></td>'
+        f"<td>{percentage(float(fulfilled.sum()), float(scheduled.sum()))}</td>"
+        + "".join(
+            f"<td>{percentage(float(done), float(planned))}</td>"
+            for done, planned in zip(fulfilled, scheduled)
+        )
+        + "</tr>"
+    )
     return (
         SHIFT_TABLE_CSS
         + '<div class="shift-table-wrap"><table class="shift-table">'
@@ -909,6 +1008,9 @@ def shift_table_html(
         + blackout_row
         + list_row
         + scheduled_row
+        + fulfillment_row
+        + fulfillment_pct_row
+        + over_row
         + "</table></div>"
     )
 
