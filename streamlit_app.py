@@ -831,6 +831,15 @@ def render_scheduled_shifts(
         hub_scheduled = hub_scheduled.reindex(hub_ids, fill_value=0)
         hub_fulfilled = hub_fulfilled.reindex(hub_ids, fill_value=0)
         fulfilled = hub_fulfilled.sum().reindex(shift_dates, fill_value=0)
+        # Present shifts are the denominator for Adherence % and OTIF %, as in
+        # ProcessFlows; they leave out walk-ins, which Fulfillment counts.
+        present, on_time, otif = (
+            by_hub((roles == role) & (metric_names == metric))
+            .sum()
+            .reindex(shift_dates, fill_value=0)
+            .to_numpy(dtype=float)
+            for metric in ("PRESENT_SHIFTS", "ON_TIME_SHIFTS", "OTIF_SHIFTS")
+        )
         # Hubs above 100% fulfillment: more shifts fulfilled than scheduled.
         name_by_hub = (
             selected.assign(**{"Store ID": selected["Store ID"].astype(str).str.strip()})
@@ -860,6 +869,9 @@ def render_scheduled_shifts(
                 daily_sums.to_numpy(dtype=float),
                 fulfilled.to_numpy(dtype=float),
                 over_names,
+                present,
+                on_time,
+                otif,
                 role,
             )
         )
@@ -883,8 +895,6 @@ SHIFT_TABLE_CSS = """
     border-right: 1px solid rgba(49, 51, 63, 0.1); }
 .shift-table th:last-child, .shift-table td:last-child { border-right: none; }
 .shift-table tr:last-child td { border-bottom: none; }
-.shift-table tr.over-toggle:not(:has(input:checked)) ~ tr:nth-last-child(2) td {
-    border-bottom: none; }
 .shift-table th { font-weight: 400; color: rgba(49, 51, 63, 0.6);
     background: rgba(240, 242, 246, 0.6); text-align: right; }
 .shift-table th:first-child, .shift-table td:first-child { text-align: left; }
@@ -914,9 +924,12 @@ def shift_table_html(
     scheduled,
     fulfilled,
     over_names: list[list[tuple[str, str]]],
+    present,
+    on_time,
+    otif,
     role: str,
 ) -> str:
-    """HTML table: blackout hubs, scheduled shifts, fulfillment and fulfillment %.
+    """HTML table: blackout hubs, scheduled shifts, fulfillment, adherence and OTIF.
 
     Number of Blackout Hubs expands to the blackout hubs for each day, and
     Fulfillment % expands to the hubs above 100% fulfillment.
@@ -929,7 +942,8 @@ def shift_table_html(
         "Daily average over the selected dates. Blackout hubs are selected hubs "
         f"with no {role} shifts scheduled that day; hubs with none in the last "
         f"{BLACKOUT_LOOKBACK_DAYS} days are not functioning and are left out. "
-        "Fulfillment % here is total fulfilled over total scheduled shifts.",
+        "Each % here is the total over the selected dates: fulfilled over "
+        "scheduled shifts, and on-time or OTIF over present shifts.",
         quote=True,
     )
 
@@ -987,6 +1001,14 @@ def shift_table_html(
     def percentage(numerator: float, denominator: float) -> str:
         return f"{numerator / denominator:.1%}" if denominator else "&ndash;"
 
+    def percentage_cells(numerators, denominators) -> str:
+        """Total over the selected dates first, then each day."""
+        total = percentage(float(sum(numerators)), float(sum(denominators)))
+        return f"<td>{total}</td>" + "".join(
+            f"<td>{percentage(float(top), float(bottom))}</td>"
+            for top, bottom in zip(numerators, denominators)
+        )
+
     # Fulfillment % is fulfilled shifts over scheduled shifts. The average is
     # over all selected dates together, so busy days weigh more.
     fulfillment_pct_row = (
@@ -994,11 +1016,22 @@ def shift_table_html(
         '<label title="Fulfilled shifts divided by scheduled shifts. Click to show or '
         'hide the hubs above 100% fulfillment for each day.">'
         '<input type="checkbox">Fulfillment %</label></td>'
-        f"<td>{percentage(float(fulfilled.sum()), float(scheduled.sum()))}</td>"
-        + "".join(
-            f"<td>{percentage(float(done), float(planned))}</td>"
-            for done, planned in zip(fulfilled, scheduled)
-        )
+        + percentage_cells(fulfilled, scheduled)
+        + "</tr>"
+    )
+    present_help = "of present shifts (walk-ins not included), as in ProcessFlows"
+    adherence_rows = (
+        '<tr><td title="Shifts that started on time">Adherence</td>'
+        + number_cells(on_time)
+        + "</tr>"
+        f'<tr><td title="On-time shifts as a share {present_help}">Adherence %</td>'
+        + percentage_cells(on_time, present)
+        + "</tr>"
+        '<tr><td title="Shifts that were on time and in full">OTIF</td>'
+        + number_cells(otif)
+        + "</tr>"
+        f'<tr><td title="OTIF shifts as a share {present_help}">OTIF %</td>'
+        + percentage_cells(otif, present)
         + "</tr>"
     )
     return (
@@ -1011,6 +1044,7 @@ def shift_table_html(
         + fulfillment_row
         + fulfillment_pct_row
         + over_row
+        + adherence_rows
         + "</table></div>"
     )
 
