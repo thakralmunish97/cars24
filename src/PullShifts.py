@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch daily scheduled and fulfilled shifts per hub and role from the ProcessFlows roster, pulling only dates not already saved."""
+"""Fetch daily shift counts (scheduled, fulfilled, present, on time, OTIF) per hub and role from the ProcessFlows roster, pulling only dates not already saved."""
 
 from __future__ import annotations
 
@@ -29,8 +29,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = PROJECT_ROOT / "data"
 # ProcessFlows store type 1 is GS.
 STORE_TYPE_ID = 1
-# Saved metrics and the roster response field each one comes from.
-METRICS = {"SCHEDULED_SHIFTS": "sch_shifts", "FULFILLED_SHIFTS": "fulfilled"}
+# Saved metrics and the roster response field each one comes from. A field
+# missing from a day's cell is read from the cell's "_raw" counts instead.
+METRICS = {
+    "SCHEDULED_SHIFTS": "sch_shifts",
+    "FULFILLED_SHIFTS": "fulfilled",
+    "PRESENT_SHIFTS": "present",
+    "ON_TIME_SHIFTS": "on_time",
+    "OTIF_SHIFTS": "otif",
+}
 # Roles shown in the dashboard and their ProcessFlows role IDs, in display order.
 ROLES = {"CC": 9, "MST": 23, "SG": 10, "HK": 8}
 KEY_COLUMNS = ["Store ID", "Hub Name", "City", "Role", "metric"]
@@ -91,8 +98,9 @@ def fetch_shifts(
                 continue
             if not start_date <= day <= end_date or not isinstance(cell, dict):
                 continue
+            raw = cell.get("_raw") if isinstance(cell.get("_raw"), dict) else {}
             for metric, field in METRICS.items():
-                value = cell.get(field)
+                value = cell.get(field, raw.get(field))
                 if isinstance(value, (int, float)):
                     counts[metric].setdefault(store_id, {})[day] = int(value)
     return hubs, counts
@@ -329,7 +337,7 @@ def main() -> None:
 
     write()
     print(
-        f"Saved scheduled and fulfilled shifts for {len(hubs)} hubs and roles "
+        f"Saved shift counts for {len(hubs)} hubs and roles "
         f"{', '.join(ROLES)}, {args.start_date} through {args.end_date}, "
         f"to {args.output.resolve()}"
     )
