@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch daily scheduled shifts per hub and role from the ProcessFlows roster, pulling only dates not already saved."""
+"""Fetch daily scheduled and fulfilled shifts per hub and role from the ProcessFlows roster, pulling only dates not already saved."""
 
 from __future__ import annotations
 
@@ -29,21 +29,28 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = PROJECT_ROOT / "data"
 # ProcessFlows store type 1 is GS.
 STORE_TYPE_ID = 1
-METRIC = "SCHEDULED_SHIFTS"
+# Saved metrics and the roster response field each one comes from.
+METRICS = {"SCHEDULED_SHIFTS": "sch_shifts", "FULFILLED_SHIFTS": "fulfilled"}
 # Roles shown in the dashboard and their ProcessFlows role IDs, in display order.
 ROLES = {"CC": 9, "MST": 23, "SG": 10, "HK": 8}
 KEY_COLUMNS = ["Store ID", "Hub Name", "City", "Role", "metric"]
 
 # Hub details by store ID: Hub Name and City.
 Hubs = dict[str, dict[str, str]]
-# Scheduled shifts for one role: store ID -> day -> count.
-Shifts = dict[str, dict[date, int]]
+# One metric for one role: store ID -> day -> count.
+Counts = dict[str, dict[date, int]]
+# Every saved series: (role, metric) -> counts.
+Series = dict[tuple[str, str], Counts]
+
+
+def empty_series() -> Series:
+    return {(role, metric): {} for role in ROLES for metric in METRICS}
 
 
 def fetch_shifts(
     session: requests.Session, role_id: int, start_date: date, end_date: date
-) -> tuple[Hubs, Shifts]:
-    """Return every GS hub's scheduled shifts for one role on each date in the range."""
+) -> tuple[Hubs, dict[str, Counts]]:
+    """Return every GS hub's shift counts for one role, per metric, on each date in the range."""
     params = {
         "start_date": start_date.isoformat(),
         "end_date": end_date.isoformat(),
@@ -66,7 +73,7 @@ def fetch_shifts(
         raise RuntimeError(f"Unexpected roster response for {start_date} to {end_date}.")
 
     hubs: Hubs = {}
-    shifts: Shifts = {}
+    counts: dict[str, Counts] = {metric: {} for metric in METRICS}
     for group in groups:
         if not isinstance(group, dict) or group.get("type") != "hub":
             continue
@@ -77,35 +84,38 @@ def fetch_shifts(
             "Hub Name": " ".join(str(group.get("hub_name") or "").split()),
             "City": str(group.get("city") or "").strip(),
         }
-        days = shifts.setdefault(store_id, {})
         for column, cell in (group.get("cells") or {}).items():
             try:
                 day = date.fromisoformat(column)
             except ValueError:
                 continue
-            value = cell.get("sch_shifts") if isinstance(cell, dict) else None
-            if start_date <= day <= end_date and isinstance(value, (int, float)):
-                days[day] = int(value)
-    return hubs, shifts
+            if not start_date <= day <= end_date or not isinstance(cell, dict):
+                continue
+            for metric, field in METRICS.items():
+                value = cell.get(field)
+                if isinstance(value, (int, float)):
+                    counts[metric].setdefault(store_id, {})[day] = int(value)
+    return hubs, counts
 
 
-def load_saved(path: Path) -> tuple[Hubs, dict[str, Shifts], dict[str, set[date]]]:
-    """Read the saved CSV: hub details, and per role the shift counts and dates covered.
+def load_saved(path: Path) -> tuple[Hubs, Series, dict[str, set[date]]]:
+    """Read the saved CSV: hub details, every series, and per role the dates covered.
 
-    A date counts as covered for a role when any hub has a value for it; dates
-    not pulled yet are left blank for every hub.
+    A date counts as covered for a role when every metric of that role has a
+    value for it in some hub; dates not pulled yet are left blank for every hub.
     """
     hubs: Hubs = {}
-    shifts: dict[str, Shifts] = {role: {} for role in ROLES}
+    series = empty_series()
+    filled: dict[tuple[str, str], set[date]] = {key: set() for key in series}
     covered: dict[str, set[date]] = {role: set() for role in ROLES}
     if not path.exists():
-        return hubs, shifts, covered
+        return hubs, series, covered
 
     with path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
         if not set(KEY_COLUMNS).issubset(reader.fieldnames or []):
             print(f"{path} has an unexpected layout; ignoring it and pulling everything.")
-            return {}, {role: {} for role in ROLES}, {role: set() for role in ROLES}
+            return {}, empty_series(), {role: set() for role in ROLES}
         date_columns: dict[str, date] = {}
         for column in reader.fieldnames or []:
             try:
@@ -114,14 +124,14 @@ def load_saved(path: Path) -> tuple[Hubs, dict[str, Shifts], dict[str, set[date]
                 continue
         for row in reader:
             store_id = (row.get("Store ID") or "").strip()
-            role = (row.get("Role") or "").strip()
-            if not store_id or role not in ROLES or row.get("metric") != METRIC:
+            key = ((row.get("Role") or "").strip(), (row.get("metric") or "").strip())
+            if not store_id or key not in series:
                 continue
             hubs[store_id] = {
                 "Hub Name": (row.get("Hub Name") or "").strip(),
                 "City": (row.get("City") or "").strip(),
             }
-            days = shifts[role].setdefault(store_id, {})
+            days = series[key].setdefault(store_id, {})
             for column, day in date_columns.items():
                 value = (row.get(column) or "").strip()
                 if not value:
@@ -130,22 +140,24 @@ def load_saved(path: Path) -> tuple[Hubs, dict[str, Shifts], dict[str, set[date]
                     days[day] = int(float(value))
                 except ValueError:
                     continue
-                covered[role].add(day)
-    return hubs, shifts, covered
+                filled[key].add(day)
+    for role in ROLES:
+        covered[role] = set.intersection(*(filled[(role, metric)] for metric in METRICS))
+    return hubs, series, covered
 
 
 def save(
     hubs: Hubs,
-    shifts: dict[str, Shifts],
+    series: Series,
     covered: dict[str, set[date]],
     start_date: date,
     end_date: date,
     output_path: Path,
 ) -> None:
-    """Write one row per hub and role: details, L7D average, then daily scheduled shifts.
+    """Write one row per hub, role and metric: details, L7D average, then daily counts.
 
-    Every hub gets a row for every role. A hub missing from a pulled date had
-    no shifts of that role scheduled and gets 0; dates not pulled yet are left
+    Every hub gets a row for every role and metric. A hub missing from a
+    pulled date had no such shifts and gets 0; dates not pulled yet are left
     blank so the next run pulls them.
     """
     days = [
@@ -171,29 +183,30 @@ def save(
             writer.writeheader()
             for store_id in ordered:
                 for role in ROLES:
-                    hub_shifts = shifts[role].get(store_id, {})
                     role_covered = covered[role]
-                    row: dict[str, object] = {
-                        "Store ID": store_id,
-                        "Hub Name": hubs[store_id]["Hub Name"],
-                        "City": hubs[store_id]["City"],
-                        "Role": role,
-                        "metric": METRIC,
-                        "L7D": round(
-                            sum(hub_shifts.get(day, 0) for day in l7d_days)
-                            / max(len(l7d_days), 1),
-                            1,
-                        ),
-                    }
-                    row.update(
-                        {
-                            day.isoformat(): hub_shifts.get(day, 0)
-                            if day in role_covered
-                            else ""
-                            for day in days
+                    for metric in METRICS:
+                        hub_counts = series[(role, metric)].get(store_id, {})
+                        row: dict[str, object] = {
+                            "Store ID": store_id,
+                            "Hub Name": hubs[store_id]["Hub Name"],
+                            "City": hubs[store_id]["City"],
+                            "Role": role,
+                            "metric": metric,
+                            "L7D": round(
+                                sum(hub_counts.get(day, 0) for day in l7d_days)
+                                / max(len(l7d_days), 1),
+                                1,
+                            ),
                         }
-                    )
-                    writer.writerow(row)
+                        row.update(
+                            {
+                                day.isoformat(): hub_counts.get(day, 0)
+                                if day in role_covered
+                                else ""
+                                for day in days
+                            }
+                        )
+                        writer.writerow(row)
         temporary_path.replace(output_path)
     finally:
         if temporary_path and temporary_path.exists():
@@ -243,10 +256,10 @@ def main() -> None:
 
     if args.full_refresh:
         hubs: Hubs = {}
-        shifts: dict[str, Shifts] = {role: {} for role in ROLES}
+        series = empty_series()
         covered: dict[str, set[date]] = {role: set() for role in ROLES}
     else:
-        hubs, shifts, covered = load_saved(args.output)
+        hubs, series, covered = load_saved(args.output)
 
     window = {
         args.start_date + timedelta(days=offset)
@@ -259,7 +272,7 @@ def main() -> None:
         needed[role] = (window - covered[role]) | refresh
 
     def write() -> None:
-        save(hubs, shifts, covered, args.start_date, args.end_date, args.output)
+        save(hubs, series, covered, args.start_date, args.end_date, args.output)
 
     if any(needed.values()):
         cookie = os.environ.get("PROCESSFLOWS_COOKIE", "").strip()
@@ -278,11 +291,10 @@ def main() -> None:
                 if not needed[role]:
                     print(f"{role}: up to date")
                     continue
-                role_shifts = shifts[role]
                 runs = date_runs(needed[role], FETCH_CHUNK_DAYS)
                 for index, (run_start, run_end) in enumerate(runs, start=1):
                     try:
-                        fresh_hubs, fresh_shifts = fetch_shifts(
+                        fresh_hubs, fresh_counts = fetch_shifts(
                             session, role_id, run_start, run_end
                         )
                     except Exception:
@@ -294,15 +306,19 @@ def main() -> None:
                         )
                         raise
                     hubs.update(fresh_hubs)
-                    day = run_start
-                    while day <= run_end:
-                        # Replace the whole date, so hubs no longer scheduled drop to 0.
-                        for hub_shifts in role_shifts.values():
-                            hub_shifts.pop(day, None)
-                        covered[role].add(day)
-                        day += timedelta(days=1)
-                    for store_id, days in fresh_shifts.items():
-                        role_shifts.setdefault(store_id, {}).update(days)
+                    run_days = [
+                        run_start + timedelta(days=offset)
+                        for offset in range((run_end - run_start).days + 1)
+                    ]
+                    for metric in METRICS:
+                        counts = series[(role, metric)]
+                        # Replace whole dates, so hubs no longer scheduled drop to 0.
+                        for hub_counts in counts.values():
+                            for day in run_days:
+                                hub_counts.pop(day, None)
+                        for store_id, days in fresh_counts[metric].items():
+                            counts.setdefault(store_id, {}).update(days)
+                    covered[role].update(run_days)
                     write()
                     print(
                         f"{role}: pulled {run_start} to {run_end} "
@@ -313,7 +329,7 @@ def main() -> None:
 
     write()
     print(
-        f"Saved scheduled shifts for {len(hubs)} hubs and roles "
+        f"Saved scheduled and fulfilled shifts for {len(hubs)} hubs and roles "
         f"{', '.join(ROLES)}, {args.start_date} through {args.end_date}, "
         f"to {args.output.resolve()}"
     )
