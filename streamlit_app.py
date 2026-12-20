@@ -252,7 +252,7 @@ def render_daily_totals(
     shifts: pd.DataFrame | None,
     store_id_by_hub: dict[str, str],
 ) -> None:
-    """Day tab: daily car cleaners, car cleaners per started hub, and scheduled shifts."""
+    """Day tab: scheduled shifts by role, daily car cleaners, and car cleaners per started hub."""
     metrics = filter_hub_totals(metrics, city_by_hub, "day")
     if metrics is None:
         return
@@ -260,6 +260,11 @@ def render_daily_totals(
     date_columns = select_date_columns(all_date_columns, "day")
     if date_columns is None:
         return
+    store_ids = {
+        store_id_by_hub[hub] for hub in metrics["Hub Name"] if hub in store_id_by_hub
+    }
+    render_scheduled_shifts(shifts, store_ids, date_columns)
+
     st.subheader("Number of Car Cleaners")
     if metrics.empty:
         st.info("No hub metrics match the selected filters.")
@@ -298,10 +303,6 @@ def render_daily_totals(
             ],
         )
 
-    store_ids = {
-        store_id_by_hub[hub] for hub in metrics["Hub Name"] if hub in store_id_by_hub
-    }
-    render_scheduled_shifts(shifts, store_ids, date_columns)
 
 
 HR_ONE_CODE = "HRONE"
@@ -749,50 +750,63 @@ def render_vendor_day(
     )
 
 
+SHIFT_ROLES = ["CC", "MST", "SG", "HK"]
+
+
 def render_scheduled_shifts(
     shifts: pd.DataFrame | None, store_ids: set[str], date_columns: list[str]
 ) -> None:
-    """One row of daily scheduled shifts for the given hubs, after their average."""
-    st.subheader("Scheduled Shifts")
+    """One table per role: daily scheduled shifts for the given hubs, after their average."""
     if shifts is None:
         st.info("No ScheduledShifts.csv yet. Run `python3 src/PullShifts.py` to fetch it.")
         return
-    if "Store ID" not in shifts.columns:
-        st.error("ScheduledShifts.csv is missing the Store ID column.")
+    missing_columns = {"Store ID", "Role"}.difference(shifts.columns)
+    if missing_columns:
+        st.error(
+            "ScheduledShifts.csv is missing columns: "
+            f"{', '.join(sorted(missing_columns))}. "
+            "Run `python3 src/PullShifts.py --full-refresh` to rebuild it."
+        )
         return
     shift_dates = [column for column in date_columns if column in shifts.columns]
     if not shift_dates:
         st.info("ScheduledShifts.csv has no data for the selected dates.")
         return
     selected = shifts[shifts["Store ID"].astype(str).str.strip().isin(store_ids)]
-    daily_sums = (
-        selected[shift_dates].apply(pd.to_numeric, errors="coerce").fillna(0).sum()
-    )
+    roles = selected["Role"].fillna("").astype(str).str.strip().str.upper()
     date_labels = [format_date_header(column) for column in shift_dates]
     average_column = "Average"
-    table = pd.DataFrame(
-        [
-            {
-                "Scheduled Shifts": "Scheduled Shifts",
-                average_column: round(float(daily_sums.mean()), 1),
-                **dict(zip(date_labels, daily_sums.to_numpy(dtype=float))),
-            }
-        ]
-    )
-    styled_table = table.style.format(
-        {average_column: "{:.1f}", **{label: "{:.0f}" for label in date_labels}}
-    )
-    st.dataframe(
-        styled_table,
-        hide_index=True,
-        use_container_width=True,
-        column_config={
-            average_column: st.column_config.Column(
-                average_column,
-                help="Average daily scheduled shifts over the selected dates.",
-            ),
-        },
-    )
+    for role in SHIFT_ROLES:
+        daily_sums = (
+            selected.loc[roles == role, shift_dates]
+            .apply(pd.to_numeric, errors="coerce")
+            .fillna(0)
+            .sum()
+        )
+        table = pd.DataFrame(
+            [
+                {
+                    "Scheduled Shifts": "Scheduled Shifts",
+                    average_column: round(float(daily_sums.mean()), 1),
+                    **dict(zip(date_labels, daily_sums.to_numpy(dtype=float))),
+                }
+            ]
+        )
+        styled_table = table.style.format(
+            {average_column: "{:.1f}", **{label: "{:.0f}" for label in date_labels}}
+        )
+        st.subheader(role)
+        st.dataframe(
+            styled_table,
+            hide_index=True,
+            use_container_width=True,
+            column_config={
+                average_column: st.column_config.Column(
+                    average_column,
+                    help=f"Average daily {role} scheduled shifts over the selected dates.",
+                ),
+            },
+        )
 
 
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
