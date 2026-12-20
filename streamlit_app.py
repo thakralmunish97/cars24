@@ -246,8 +246,13 @@ def count_started_hubs(metrics: pd.DataFrame, date_columns: list[str]) -> pd.Ser
     return present.cummax(axis=1).sum()
 
 
-def render_daily_totals(metrics: pd.DataFrame, city_by_hub: dict[str, str]) -> None:
-    """Day tab: daily car cleaners, and car cleaners per started hub."""
+def render_daily_totals(
+    metrics: pd.DataFrame,
+    city_by_hub: dict[str, str],
+    shifts: pd.DataFrame | None,
+    store_id_by_hub: dict[str, str],
+) -> None:
+    """Day tab: daily car cleaners, car cleaners per started hub, and scheduled shifts."""
     metrics = filter_hub_totals(metrics, city_by_hub, "day")
     if metrics is None:
         return
@@ -280,18 +285,23 @@ def render_daily_totals(metrics: pd.DataFrame, city_by_hub: dict[str, str]) -> N
     per_hub = daily[daily["Hubs"] > 0].copy()
     if per_hub.empty:
         st.info("None of the selected hubs had started by these dates.")
-        return
-    per_hub["PerHub"] = per_hub["Total"] / per_hub["Hubs"]
-    render_daily_line_chart(
-        per_hub,
-        "PerHub",
-        "Car cleaners per hub",
-        ".2f",
-        [
-            alt.Tooltip("Total:Q", title="Car cleaners", format=".0f"),
-            alt.Tooltip("Hubs:Q", title="Hubs started", format=".0f"),
-        ],
-    )
+    else:
+        per_hub["PerHub"] = per_hub["Total"] / per_hub["Hubs"]
+        render_daily_line_chart(
+            per_hub,
+            "PerHub",
+            "Car cleaners per hub",
+            ".2f",
+            [
+                alt.Tooltip("Total:Q", title="Car cleaners", format=".0f"),
+                alt.Tooltip("Hubs:Q", title="Hubs started", format=".0f"),
+            ],
+        )
+
+    store_ids = {
+        store_id_by_hub[hub] for hub in metrics["Hub Name"] if hub in store_id_by_hub
+    }
+    render_scheduled_shifts(shifts, store_ids, date_columns)
 
 
 HR_ONE_CODE = "HRONE"
@@ -739,56 +749,26 @@ def render_vendor_day(
     )
 
 
-def render_scheduled_shifts(shifts: pd.DataFrame) -> None:
-    """Scheduled Shifts tab: one row of daily scheduled shifts for the hubs shown."""
-    missing_columns = {"Hub Name", "City"}.difference(shifts.columns)
-    if missing_columns:
-        st.error(
-            "ScheduledShifts.csv is missing columns: "
-            f"{', '.join(sorted(missing_columns))}"
-        )
-        return
-    shifts = shifts.copy()
-    shifts["City"] = shifts["City"].fillna("").astype(str).str.strip()
-    shifts["Hub Name"] = shifts["Hub Name"].fillna("").astype(str).str.strip()
-    city_options = sorted(city for city in shifts["City"].unique() if city)
-    selected_cities = st.multiselect(
-        "City",
-        options=city_options,
-        default=[],
-        placeholder="All cities",
-        help="Select one or more cities to filter the hubs. Clear the selection to show all hubs.",
-        key="shifts_city_filter",
-        on_change=clear_dependent_filter,
-        args=("shifts_hub_filter",),
-    )
-    if selected_cities:
-        shifts = shifts[shifts["City"].isin(selected_cities)]
-    hub_options = sorted(hub for hub in shifts["Hub Name"].unique() if hub)
-    selected_hubs = st.multiselect(
-        "Hub",
-        options=hub_options,
-        default=[],
-        placeholder="All hubs",
-        help="Select one or more hubs. Clear the selection to show all hubs in the selected cities.",
-        key="shifts_hub_filter",
-    )
-    if selected_hubs:
-        shifts = shifts[shifts["Hub Name"].isin(selected_hubs)]
-    all_date_columns = [column for column in shifts.columns if is_date_column(column)]
-    date_columns = select_date_columns(all_date_columns, "shifts")
-    if date_columns is None:
-        return
+def render_scheduled_shifts(
+    shifts: pd.DataFrame | None, store_ids: set[str], date_columns: list[str]
+) -> None:
+    """One row of daily scheduled shifts for the given hubs, after their average."""
     st.subheader("Scheduled Shifts")
-    if shifts.empty:
-        st.info("No hubs match the selected filters.")
+    if shifts is None:
+        st.info("No ScheduledShifts.csv yet. Run `python3 src/PullShifts.py` to fetch it.")
         return
-    if not date_columns:
-        st.info("ScheduledShifts.csv has no dates to show.")
+    if "Store ID" not in shifts.columns:
+        st.error("ScheduledShifts.csv is missing the Store ID column.")
         return
-
-    daily_sums = shifts[date_columns].apply(pd.to_numeric, errors="coerce").fillna(0).sum()
-    date_labels = [format_date_header(column) for column in date_columns]
+    shift_dates = [column for column in date_columns if column in shifts.columns]
+    if not shift_dates:
+        st.info("ScheduledShifts.csv has no data for the selected dates.")
+        return
+    selected = shifts[shifts["Store ID"].astype(str).str.strip().isin(store_ids)]
+    daily_sums = (
+        selected[shift_dates].apply(pd.to_numeric, errors="coerce").fillna(0).sum()
+    )
+    date_labels = [format_date_header(column) for column in shift_dates]
     average_column = "Average"
     table = pd.DataFrame(
         [
@@ -818,8 +798,8 @@ def render_scheduled_shifts(shifts: pd.DataFrame) -> None:
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
 st.title("Cars24 Dashboard")
 
-raw_tab, daily_total_tab, day_vendor_tab, day_tab, vendor_day_tab, shifts_tab = st.tabs(
-    ["Raw", "Day", "Day x Vendor", "Hub x Day", "Hub x Vendor", "Scheduled Shifts"]
+raw_tab, daily_total_tab, day_vendor_tab, day_tab, vendor_day_tab = st.tabs(
+    ["Raw", "Day", "Day x Vendor", "Hub x Day", "Hub x Vendor"]
 )
 
 with raw_tab:
@@ -853,15 +833,11 @@ with raw_tab:
                     .st-key-l7d_city_filter label p,
                     .st-key-l7d_hub_filter label p,
                     .st-key-vendor_day_city_filter label p,
-                    .st-key-shifts_city_filter label p,
                     .st-key-vendor_day_hub_filter label p,
-                    .st-key-shifts_hub_filter label p,
                     .st-key-l7d_start_date label p,
                     .st-key-l7d_end_date label p,
                     .st-key-vendor_day_start_date label p,
-                    .st-key-shifts_start_date label p,
-                    .st-key-vendor_day_end_date label p,
-                    .st-key-shifts_end_date label p {
+                    .st-key-vendor_day_end_date label p {
                         color: #1565C0 !important;
                     }
                     .st-key-day_vendor_start_date [data-baseweb="input"],
@@ -871,9 +847,7 @@ with raw_tab:
                     .st-key-l7d_start_date [data-baseweb="input"],
                     .st-key-l7d_end_date [data-baseweb="input"],
                     .st-key-vendor_day_start_date [data-baseweb="input"],
-                    .st-key-shifts_start_date [data-baseweb="input"],
-                    .st-key-vendor_day_end_date [data-baseweb="input"],
-                    .st-key-shifts_end_date [data-baseweb="input"] {
+                    .st-key-vendor_day_end_date [data-baseweb="input"] {
                         border-color: #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="select"] > div,
@@ -884,9 +858,7 @@ with raw_tab:
                     .st-key-l7d_city_filter [data-baseweb="select"] > div,
                     .st-key-l7d_hub_filter [data-baseweb="select"] > div,
                     .st-key-vendor_day_city_filter [data-baseweb="select"] > div,
-                    .st-key-shifts_city_filter [data-baseweb="select"] > div,
-                    .st-key-vendor_day_hub_filter [data-baseweb="select"] > div,
-                    .st-key-shifts_hub_filter [data-baseweb="select"] > div {
+                    .st-key-vendor_day_hub_filter [data-baseweb="select"] > div {
                         border-color: #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="select"]:focus-within > div,
@@ -897,9 +869,7 @@ with raw_tab:
                     .st-key-l7d_city_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-l7d_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-vendor_day_city_filter [data-baseweb="select"]:focus-within > div,
-                    .st-key-shifts_city_filter [data-baseweb="select"]:focus-within > div,
-                    .st-key-vendor_day_hub_filter [data-baseweb="select"]:focus-within > div,
-                    .st-key-shifts_hub_filter [data-baseweb="select"]:focus-within > div {
+                    .st-key-vendor_day_hub_filter [data-baseweb="select"]:focus-within > div {
                         border-color: #1976D2 !important;
                         box-shadow: 0 0 0 1px #1976D2 !important;
                     }
@@ -911,9 +881,7 @@ with raw_tab:
                     .st-key-l7d_city_filter [data-baseweb="tag"],
                     .st-key-l7d_hub_filter [data-baseweb="tag"],
                     .st-key-vendor_day_city_filter [data-baseweb="tag"],
-                    .st-key-shifts_city_filter [data-baseweb="tag"],
-                    .st-key-vendor_day_hub_filter [data-baseweb="tag"],
-                    .st-key-shifts_hub_filter [data-baseweb="tag"] {
+                    .st-key-vendor_day_hub_filter [data-baseweb="tag"] {
                         background-color: #1976D2 !important;
                     }
                     .st-key-city_filter [data-baseweb="tag"] *,
@@ -924,9 +892,7 @@ with raw_tab:
                     .st-key-l7d_city_filter [data-baseweb="tag"] *,
                     .st-key-l7d_hub_filter [data-baseweb="tag"] *,
                     .st-key-vendor_day_city_filter [data-baseweb="tag"] *,
-                    .st-key-shifts_city_filter [data-baseweb="tag"] *,
-                    .st-key-vendor_day_hub_filter [data-baseweb="tag"] *,
-                    .st-key-shifts_hub_filter [data-baseweb="tag"] * {
+                    .st-key-vendor_day_hub_filter [data-baseweb="tag"] * {
                         color: #FFFFFF !important;
                     }
                     </style>
@@ -963,10 +929,26 @@ with daily_total_tab:
         try:
             daily_metrics = pd.read_csv(ATTENDANCE_CSV_PATH)
             daily_city_by_hub = load_city_by_hub()
+            daily_hub_ids = pd.read_csv(CSV_PATH, usecols=["Hub Name", "Store ID"], dtype=str)
+            daily_shifts = (
+                pd.read_csv(SHIFTS_CSV_PATH, dtype={"Store ID": str})
+                if SHIFTS_CSV_PATH.exists()
+                else None
+            )
         except Exception as exc:
-            st.error(f"Could not load attendance metrics or hub cities: {exc}")
+            st.error(f"Could not load attendance metrics, hubs or scheduled shifts: {exc}")
         else:
-            render_daily_totals(daily_metrics, daily_city_by_hub)
+            render_daily_totals(
+                daily_metrics,
+                daily_city_by_hub,
+                daily_shifts,
+                dict(
+                    zip(
+                        daily_hub_ids["Hub Name"],
+                        daily_hub_ids["Store ID"].fillna("").str.strip(),
+                    )
+                ),
+            )
 
 with day_vendor_tab:
     if not ATTENDANCE_CSV_PATH.exists():
@@ -1013,14 +995,3 @@ with vendor_day_tab:
                 vendor_day_hubs["City"].fillna("").astype(str).str.strip()
             )
             render_vendor_day(vendor_day_metrics, vendor_day_hubs, vendor_lookup)
-
-with shifts_tab:
-    if not SHIFTS_CSV_PATH.exists():
-        st.info("No ScheduledShifts.csv yet. Run `python3 src/PullShifts.py` to fetch it.")
-    else:
-        try:
-            scheduled_shifts = pd.read_csv(SHIFTS_CSV_PATH)
-        except Exception as exc:
-            st.error(f"Could not load scheduled shifts: {exc}")
-        else:
-            render_scheduled_shifts(scheduled_shifts)
