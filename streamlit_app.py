@@ -1452,7 +1452,7 @@ TASK_POINTS = 40
 RATING_POINTS = 40
 # How much each role counts in the Composite Score, relative to the others.
 ROLE_WEIGHTS = {"CC": 20, "SG": 10, "HK": 15, "MST": 7.5}
-CC_PARTS = ["CC Punctuality", "CC Tasks", "CC Rating"]
+SCORE_PARTS = ["Punctuality", "Tasks", "Rating"]
 HUB_PEOPLE_COLUMNS = {
     "Date", "Store ID", "Hub Name", "City", "Role", "Person ID", "Fulfilment",
     "Present Shifts", "Adherence", "Tasks Assigned", "Tasks Completed", "Average Rating",
@@ -1513,9 +1513,8 @@ def hub_leaderboard(days: pd.DataFrame) -> pd.DataFrame:
         rating = hubs["rating_points"].mean()
         if role == "MST":
             rating = rating.fillna(0) * 0 + RATING_POINTS
-        if role == "CC":
-            for column, part in zip(CC_PARTS, (punctuality, tasks, rating)):
-                board[column] = part
+        for name, part in zip(SCORE_PARTS, (punctuality, tasks, rating)):
+            board[f"{role} {name}"] = part
         # A part that can't be calculated leaves the whole score blank.
         board[f"{role} Score"] = punctuality + tasks + rating
     board["Composite Score"] = sum(
@@ -1523,6 +1522,83 @@ def hub_leaderboard(days: pd.DataFrame) -> pd.DataFrame:
     ) / sum(ROLE_WEIGHTS.values())
     board["Rank"] = board["Composite Score"].rank(ascending=False, method="min").astype(int)
     return board.sort_values(["Rank", "Hub Name"]).reset_index()
+
+
+# Clicking a role's score shows or hides its three parts beside it.
+LEADERBOARD_CSS = (
+    """
+<style>
+.hub-board .text { text-align: left; }
+.hub-board .hub { white-space: normal; min-width: 11rem; position: sticky; left: 0;
+    background: #fff; }
+.hub-board th.hub { background: #f7f8fa; }
+.hub-board .part { display: none; background: rgba(240, 242, 246, 0.35); }
+.hub-board td.score { font-weight: 600; }
+.hub-board.shift-table tr th label::before { content: "\\25B8"; }
+.hub-board.shift-table tr th label:has(input:checked)::before { content: "\\25BE"; }
+"""
+    + "\n".join(
+        f".hub-board:has(.toggle-{role} input:checked) .part-{role} {{ display: table-cell; }}"
+        for role in ROLE_WEIGHTS
+    )
+    + "\n</style>\n"
+)
+
+
+def leaderboard_table_html(board: pd.DataFrame) -> str:
+    """HTML table of hubs, where each role's score expands to its three parts.
+
+    A plain HTML table, because st.dataframe cannot hide columns behind an
+    expand control. It works like the one in shift_table_html.
+    """
+    part_help = {
+        "Punctuality": f"Out of {PUNCTUALITY_POINTS}: on-time shifts over present shifts",
+        "Tasks": f"Out of {TASK_POINTS}: tasks completed over tasks assigned",
+        "Rating": f"Out of {RATING_POINTS}: average rating over 5",
+    }
+
+    def cell(value: float, classes: str = "") -> str:
+        text = "&ndash;" if pd.isna(value) else f"{value:.2f}"
+        return f'<td class="{classes}">{text}</td>'
+
+    header = (
+        '<tr><th>Rank</th><th class="text hub">Hub Name</th><th class="text">City</th>'
+        "<th>Composite Score</th>"
+    )
+    for role in ROLE_WEIGHTS:
+        header += (
+            f'<th class="toggle-{role}"><label title="Show or hide the punctuality, tasks '
+            f'and rating points behind this score"><input type="checkbox">{role} Score'
+            "</label></th>"
+        )
+        for part in SCORE_PARTS:
+            note = part_help[part]
+            if role == "MST" and part == "Rating":
+                note = f"MST always gets the full {RATING_POINTS} points"
+            header += f'<th class="part part-{role}" title="{note}">{role} {part}</th>'
+    header += "</tr>"
+
+    rows = []
+    for _, hub in board.iterrows():
+        row = (
+            f'<tr><td>{hub["Rank"]}</td>'
+            f'<td class="text hub">{html.escape(short_hub_name(hub["Hub Name"]))}</td>'
+            f'<td class="text">{html.escape(hub["City"])}</td>'
+            + cell(hub["Composite Score"], "score")
+        )
+        for role in ROLE_WEIGHTS:
+            row += cell(hub[f"{role} Score"])
+            for part in SCORE_PARTS:
+                row += cell(hub[f"{role} {part}"], f"part part-{role}")
+        rows.append(row + "</tr>")
+    return (
+        SHIFT_TABLE_CSS
+        + LEADERBOARD_CSS
+        + '<div class="shift-table-wrap"><table class="shift-table hub-board">'
+        + header
+        + "".join(rows)
+        + "</table></div>"
+    )
 
 
 def render_hub_leaderboard(days: pd.DataFrame) -> None:
@@ -1553,20 +1629,10 @@ def render_hub_leaderboard(days: pd.DataFrame) -> None:
     end = date.fromisoformat(days["Date"].max())
     st.caption(
         f"Month to date, {start:%d %b} to {end:%d %b %Y}. Scores are out of 100: "
-        "punctuality (20), tasks (40) and rating (40). The Composite Score covers CC, SG, "
-        "HK and MST only. A dash can't be calculated and counts as 0."
+        "punctuality (20), tasks (40) and rating (40). Click a score's heading to see its "
+        "parts. The Composite Score covers CC, SG, HK and MST only. A dash can't be calculated and counts as 0."
     )
-    scores = [
-        "Composite Score", "CC Score", *CC_PARTS, "SG Score", "HK Score", "MST Score",
-    ]
-    st.dataframe(
-        board[["Rank", "Hub Name", "City", *scores]].style.format(
-            {score: "{:.2f}" for score in scores}, na_rep="-"
-        ),
-        hide_index=True,
-        height=36 * (len(board) + 1),
-        width="stretch",
-    )
+    st.html(leaderboard_table_html(board))
 
 
 (
