@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch daily shift and task counts (scheduled, fulfilled, present, on time, OTIF, tasks assigned and completed, ratings) per hub and role from the ProcessFlows roster, pulling only dates not already saved."""
+"""Fetch daily shift and task counts (scheduled, fulfilled, present, on time, OTIF, tasks assigned and completed, ratings) per hub and role from the ProcessFlows roster, pulling dates not already saved and re-pulling the last 28 days."""
 
 from __future__ import annotations
 
@@ -44,6 +44,9 @@ METRICS = {
     # so averages can be combined across hubs and days weighted by count.
     "RATING_SUM": "avg_rating",
 }
+# Most recent dates re-pulled on every run even if already saved, because
+# audits (ratings) and corrections are recorded after the day itself.
+REFRESH_DAYS = 28
 # Roles shown in the dashboard and their ProcessFlows role IDs, in display order.
 ROLES = {"CC": 9, "MST": 23, "SG": 10, "HK": 8}
 KEY_COLUMNS = ["Store ID", "Hub Name", "City", "Role", "metric"]
@@ -265,9 +268,9 @@ def main() -> None:
     parser.add_argument(
         "--refresh-days",
         type=int,
-        default=0,
+        default=REFRESH_DAYS,
         help="Also re-pull this many most recent dates even if already saved "
-        "(default: 0).",
+        f"(default: {REFRESH_DAYS}; 0 pulls only missing dates).",
     )
     parser.add_argument(
         "--full-refresh",
