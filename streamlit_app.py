@@ -1133,6 +1133,128 @@ ATTRITION_COUNTS = [
 ]
 
 
+# One fixed colour per role, so filters never repaint a line.
+ROLE_COLORS = {"CC": "#257DE0", "MST": "#F47230", "SG": "#00B894", "HK": "#F2A600"}
+
+
+def settled_flags(
+    ends: list[date], drop_off_days: int, data_through: date
+) -> tuple[list[bool], list[bool]]:
+    """Per period: whether its attrition and its new joiner drop-off are final.
+
+    Exits are only known EXIT_GAP_DAYS after a period's last day, and a joiner
+    on that last day needs the drop-off window as well.
+    """
+    return (
+        [data_through >= end + timedelta(days=EXIT_GAP_DAYS) for end in ends],
+        [
+            data_through >= end + timedelta(days=drop_off_days - 1 + EXIT_GAP_DAYS)
+            for end in ends
+        ],
+    )
+
+
+def period_label(start: date, end: date, kind: str) -> str:
+    if kind == "Month":
+        return f"{start:%b %Y}"
+    return f"{start:%b} {start.day} – {end:%b} {end.day}"
+
+
+def attrition_chart_data(
+    periods_by_role: dict[str, pd.DataFrame], kind: str, drop_off_days: int, data_through: date
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Attrition and drop-off shares per role and period, leaving out ones not final yet."""
+    attrition_rows, drop_rows = [], []
+    for role, periods in periods_by_role.items():
+        ends = [date.fromisoformat(value) for value in periods["End"]]
+        settled, drop_settled = settled_flags(ends, drop_off_days, data_through)
+        for (start_text, row), end, known, drop_known in zip(
+            periods.iterrows(), ends, settled, drop_settled
+        ):
+            start = date.fromisoformat(start_text)
+            point = {
+                "Role": role,
+                "Start": start_text,
+                "Axis": f"{start:%b %Y}" if kind == "Month" else f"{start:%b} {start.day}",
+                "Period": period_label(start, end, kind),
+            }
+            for rows, is_known, top, bottom in (
+                (
+                    attrition_rows,
+                    known,
+                    row["Left"],
+                    (row["Active at Start"] + row["Active at End"]) / 2,
+                ),
+                (
+                    drop_rows,
+                    drop_known,
+                    row[f"Left Within {drop_off_days} Days"],
+                    row["New Joiners"],
+                ),
+            ):
+                if is_known and bottom:
+                    rows.append({**point, "Share": top / bottom, "Top": top, "Bottom": bottom})
+    return pd.DataFrame(attrition_rows), pd.DataFrame(drop_rows)
+
+
+def render_attrition_chart(
+    data: pd.DataFrame, title: str, kind: str, top_label: str, bottom_label: str
+) -> None:
+    """Line chart of one percentage by week or month, with one line per role."""
+    st.markdown(f"**{title}**")
+    if data.empty:
+        st.info(f"No final {title} for the selected dates yet.")
+        return
+    axis_style = {
+        "labelColor": MUTED_TEXT_COLOR,
+        "titleColor": MUTED_TEXT_COLOR,
+        "domainColor": "#D0D5DB",
+        "tickColor": "#D0D5DB",
+        "gridColor": "#EEF0F2",
+    }
+    order = data.drop_duplicates("Start").sort_values("Start")["Axis"].tolist()
+    x = alt.X(
+        "Axis:N",
+        sort=order,
+        title="Week starting" if kind == "Week" else None,
+        scale=alt.Scale(type="point", padding=0.3),
+        axis=alt.Axis(labelAngle=0, labelOverlap=True, grid=False, **axis_style),
+    )
+    y = alt.Y(
+        "Share:Q",
+        title=None,
+        scale=alt.Scale(zero=True),
+        axis=alt.Axis(format=".0%", tickCount=5, **axis_style),
+    )
+    color = alt.Color(
+        "Role:N",
+        scale=alt.Scale(domain=list(ROLE_COLORS), range=list(ROLE_COLORS.values())),
+        legend=alt.Legend(
+            title=None, orient="top", labelColor=TEXT_COLOR, symbolStrokeWidth=2
+        ),
+    )
+    base = alt.Chart(data).encode(x=x, y=y, color=color)
+    lines = base.mark_line(strokeWidth=2, strokeCap="round", strokeJoin="round")
+    points = base.mark_point(
+        filled=True, size=64, stroke="white", strokeWidth=1.5, opacity=1
+    )
+    hit_targets = base.mark_point(size=400, opacity=0, filled=True).encode(
+        tooltip=[
+            alt.Tooltip("Role:N"),
+            alt.Tooltip("Period:N", title=kind),
+            alt.Tooltip("Share:Q", title=title, format=".1%"),
+            alt.Tooltip("Top:Q", title=top_label, format=".0f"),
+            alt.Tooltip("Bottom:Q", title=bottom_label, format=".1~f"),
+        ]
+    )
+    st.altair_chart(
+        alt.layer(lines, points, hit_targets)
+        .properties(height=300)
+        .configure_view(strokeWidth=0),
+        use_container_width=True,
+    )
+
+
 def attrition_table_html(
     periods: pd.DataFrame, kind: str, drop_off_days: int, data_through: date
 ) -> str:
@@ -1142,14 +1264,7 @@ def attrition_table_html(
     """
     starts = [date.fromisoformat(value) for value in periods.index]
     ends = [date.fromisoformat(value) for value in periods["End"]]
-    # The current period still misses its last days; a finished one still
-    # misses exits until EXIT_GAP_DAYS after its last day. A joiner on the last
-    # day needs the drop-off window as well.
-    settled = [data_through >= end + timedelta(days=EXIT_GAP_DAYS) for end in ends]
-    drop_settled = [
-        data_through >= end + timedelta(days=drop_off_days - 1 + EXIT_GAP_DAYS)
-        for end in ends
-    ]
+    settled, drop_settled = settled_flags(ends, drop_off_days, data_through)
     finished = [data_through >= end for end in ends]
     start_settled = [
         data_through >= start + timedelta(days=EXIT_GAP_DAYS - 1) for start in starts
@@ -1189,11 +1304,8 @@ def attrition_table_html(
             + "</tr>"
         )
 
-    if kind == "Month":
-        name, labels = "Monthly", [f"{start:%b %Y}" for start in starts]
-    else:
-        name = "Weekly"
-        labels = [f"{start:%b} {start.day} – {end:%b} {end.day}" for start, end in zip(starts, ends)]
+    name = f"{kind}ly"
+    labels = [period_label(start, end, kind) for start, end in zip(starts, ends)]
     return (
         SHIFT_TABLE_CSS
         + '<div class="shift-table-wrap"><table class="shift-table">'
@@ -1310,6 +1422,8 @@ def render_attrition(attrition: pd.DataFrame, kind: str) -> None:
         "at any hub, and their exit date is their last shift. A dash means the figure is not "
         "final yet, or there is nothing to divide by."
     )
+    drop_off_days = DROP_OFF_DAYS[kind]
+    periods_by_role = {}
     for role in SHIFT_ROLES:
         st.subheader(role)
         periods = (
@@ -1318,7 +1432,23 @@ def render_attrition(attrition: pd.DataFrame, kind: str) -> None:
             .agg({"End": "first", **{column: "sum" for column in ATTRITION_COUNTS}})
             .sort_index()
         )
-        st.html(attrition_table_html(periods, kind, DROP_OFF_DAYS[kind], data_through))
+        st.html(attrition_table_html(periods, kind, drop_off_days, data_through))
+        periods_by_role[role] = periods
+
+    st.subheader("Trends")
+    attrition_shares, drop_shares = attrition_chart_data(
+        periods_by_role, kind, drop_off_days, data_through
+    )
+    render_attrition_chart(
+        attrition_shares, f"{kind}ly Attrition %", kind, "Left", "Average active"
+    )
+    render_attrition_chart(
+        drop_shares,
+        f"{drop_off_days}-Day Drop-Off %",
+        kind,
+        f"Left within {drop_off_days} days",
+        "New joiners",
+    )
 
 
 (
