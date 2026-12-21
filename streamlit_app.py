@@ -1,6 +1,6 @@
 import base64
 import html
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import altair as alt
@@ -15,6 +15,7 @@ CSV_PATH = DATA_DIR / "GSHubs.csv"
 ATTENDANCE_CSV_PATH = DATA_DIR / "AttendanceMetrics.csv"
 VENDORS_CSV_PATH = DATA_DIR / "fixed" / "Vendors.csv"
 SHIFTS_CSV_PATH = DATA_DIR / "ScheduledShifts.csv"
+ATTRITION_CSV_PATH = DATA_DIR / "Attrition.csv"
 ACCENT_BLUE = "#1976D2"
 RED_CMAP = LinearSegmentedColormap.from_list(
     "attendance_reds", ["#C62828", "#FDE0DD"]
@@ -1113,8 +1114,197 @@ def shift_table_html(
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
 st.title("Cars24 Dashboard")
 
-raw_tab, daily_total_tab, day_vendor_tab, day_tab, vendor_day_tab = st.tabs(
-    ["Raw", "Day", "Day x Vendor", "Hub x Day", "Hub x Vendor"]
+# Days without a shift before someone counts as having left (as in
+# src/PullAttrition.py), so how long after a period its exits are all known.
+EXIT_GAP_DAYS = 10
+# Weeks shown in the weekly attrition tables.
+ATTRITION_WEEKS = 12
+ATTRITION_COUNTS = [
+    "Active at Start",
+    "Active at End",
+    "Left",
+    "New Joiners",
+    "Left Within 10 Days",
+    "Left Within 30 Days",
+]
+
+
+def attrition_table_html(
+    periods: pd.DataFrame, kind: str, drop_off_days: int, data_through: date
+) -> str:
+    """HTML table for one role: attrition and new joiner drop-off for each period.
+
+    A period shows a dash until every exit in it can be known.
+    """
+    starts = [date.fromisoformat(value) for value in periods.index]
+    ends = [date.fromisoformat(value) for value in periods["End"]]
+    # The current period still misses its last days; a finished one still
+    # misses exits until EXIT_GAP_DAYS after its last day. A joiner on the last
+    # day needs the drop-off window as well.
+    settled = [data_through >= end + timedelta(days=EXIT_GAP_DAYS) for end in ends]
+    drop_settled = [
+        data_through >= end + timedelta(days=drop_off_days - 1 + EXIT_GAP_DAYS)
+        for end in ends
+    ]
+    finished = [data_through >= end for end in ends]
+    start_settled = [
+        data_through >= start + timedelta(days=EXIT_GAP_DAYS - 1) for start in starts
+    ]
+    average_active = (periods["Active at Start"] + periods["Active at End"]) / 2
+    drop_column = f"Left Within {drop_off_days} Days"
+    pending = '<td title="Not final yet: later shifts can still change this">&ndash;</td>'
+
+    def count_row(label: str, help_text: str, values, known: list[bool]) -> str:
+        shown = [value for value, is_known in zip(values, known) if is_known]
+        average = f"{sum(shown) / len(shown):.1f}" if shown else "&ndash;"
+        return (
+            f'<tr><td title="{html.escape(help_text, quote=True)}">{label}</td>'
+            f"<td>{average}</td>"
+            + "".join(
+                f"<td>{value:.0f}</td>" if is_known else pending
+                for value, is_known in zip(values, known)
+            )
+            + "</tr>"
+        )
+
+    def share_row(label: str, help_text: str, tops, bottoms, known: list[bool]) -> str:
+        def share(top: float, bottom: float) -> str:
+            return f"{top / bottom:.1%}" if bottom else "&ndash;"
+
+        total = share(
+            sum(top for top, is_known in zip(tops, known) if is_known),
+            sum(bottom for bottom, is_known in zip(bottoms, known) if is_known),
+        )
+        return (
+            f'<tr><td title="{html.escape(help_text, quote=True)}"><b>{label}</b></td>'
+            f"<td><b>{total}</b></td>"
+            + "".join(
+                f"<td><b>{share(top, bottom)}</b></td>" if is_known else pending
+                for top, bottom, is_known in zip(tops, bottoms, known)
+            )
+            + "</tr>"
+        )
+
+    if kind == "Month":
+        name, labels = "Monthly", [f"{start:%b %Y}" for start in starts]
+    else:
+        name = "Weekly"
+        labels = [f"{start:%b} {start.day} – {end:%b} {end.day}" for start, end in zip(starts, ends)]
+    return (
+        SHIFT_TABLE_CSS
+        + '<div class="shift-table-wrap"><table class="shift-table">'
+        + f"<tr><th>{name}</th>"
+        + '<th title="Over the periods that are final. Each % is total over total, '
+        'so bigger periods count for more.">Average</th>'
+        + "".join(f"<th>{html.escape(label)}</th>" for label in labels)
+        + "</tr>"
+        + count_row(
+            "Active at Start",
+            "Active when the period began, including people on a day off",
+            periods["Active at Start"],
+            start_settled,
+        )
+        + count_row(
+            "Active at End", "Active when the period ended", periods["Active at End"], settled
+        )
+        + count_row(
+            "Left",
+            f"Last shift in the period, then none at any hub for {EXIT_GAP_DAYS} days",
+            periods["Left"],
+            settled,
+        )
+        + share_row(
+            f"{name} Attrition %",
+            "Left divided by the average of active at start and active at end",
+            periods["Left"],
+            average_active,
+            settled,
+        )
+        + count_row(
+            "New Joiners",
+            "First shift ever in the period; rejoiners and hub or vendor changes not included",
+            periods["New Joiners"],
+            finished,
+        )
+        + count_row(
+            drop_column,
+            f"New joiners of this period whose last shift was in their first {drop_off_days} days",
+            periods[drop_column],
+            drop_settled,
+        )
+        + share_row(
+            f"{drop_off_days}-Day Drop-Off %",
+            f"Left within {drop_off_days} days divided by new joiners, by joining {kind.lower()}",
+            periods[drop_column],
+            periods["New Joiners"],
+            drop_settled,
+        )
+        + "</table></div>"
+    )
+
+
+def render_attrition(attrition: pd.DataFrame) -> None:
+    """City and Hub filters, then a monthly and a weekly attrition table for each role."""
+    missing_columns = {
+        "Hub Name", "City", "Role", "Period", "Start", "End", "Data Through", *ATTRITION_COUNTS
+    }.difference(attrition.columns)
+    if missing_columns:
+        st.error(
+            f"Attrition.csv is missing columns: {', '.join(sorted(missing_columns))}. "
+            "Run `python3 src/PullAttrition.py` to rebuild it."
+        )
+        return
+    attrition = attrition.assign(City=attrition["City"].fillna("").astype(str).str.strip())
+    selected_cities = st.multiselect(
+        "City",
+        options=sorted(city for city in attrition["City"].unique() if city),
+        default=[],
+        placeholder="All cities",
+        help="Select one or more cities to filter the hubs. Clear the selection to show all hubs.",
+        key="attrition_city_filter",
+        on_change=clear_dependent_filter,
+        args=("attrition_hub_filter",),
+    )
+    if selected_cities:
+        attrition = attrition[attrition["City"].isin(selected_cities)]
+    selected_hubs = st.multiselect(
+        "Hub",
+        options=sorted(attrition["Hub Name"].dropna().astype(str).unique()),
+        default=[],
+        placeholder="All hubs",
+        help="Select one or more hubs. Clear the selection to show all hubs in the selected cities.",
+        key="attrition_hub_filter",
+    )
+    if selected_hubs:
+        attrition = attrition[attrition["Hub Name"].isin(selected_hubs)]
+    if attrition.empty:
+        st.info("No attrition data for the selected hubs.")
+        return
+
+    data_through = date.fromisoformat(str(attrition["Data Through"].iloc[0]))
+    st.caption(
+        f"Attendance through {data_through:%d %b %Y}. ProcessFlows has no exit dates, so "
+        f"someone counts as having left after {EXIT_GAP_DAYS} days in a row without a shift "
+        "at any hub, and their exit date is their last shift. A dash means the figure is not "
+        "final yet, or there is nothing to divide by. Weekly and monthly attrition are not "
+        "directly comparable."
+    )
+    for role in SHIFT_ROLES:
+        st.subheader(role)
+        for kind, drop_off_days in (("Month", 30), ("Week", 10)):
+            rows = attrition[(attrition["Role"] == role) & (attrition["Period"] == kind)]
+            periods = (
+                rows.groupby("Start")
+                .agg({"End": "first", **{column: "sum" for column in ATTRITION_COUNTS}})
+                .sort_index()
+            )
+            if kind == "Week":
+                periods = periods.tail(ATTRITION_WEEKS)
+            st.html(attrition_table_html(periods, kind, drop_off_days, data_through))
+
+
+raw_tab, daily_total_tab, day_vendor_tab, day_tab, vendor_day_tab, attrition_tab = st.tabs(
+    ["Raw", "Day", "Day x Vendor", "Hub x Day", "Hub x Vendor", "Attrition"]
 )
 
 with raw_tab:
@@ -1310,3 +1500,14 @@ with vendor_day_tab:
                 vendor_day_hubs["City"].fillna("").astype(str).str.strip()
             )
             render_vendor_day(vendor_day_metrics, vendor_day_hubs, vendor_lookup)
+
+with attrition_tab:
+    if not ATTRITION_CSV_PATH.exists():
+        st.info("No Attrition.csv yet. Run `python3 src/PullAttrition.py` to fetch it.")
+    else:
+        try:
+            attrition_counts = pd.read_csv(ATTRITION_CSV_PATH, dtype={"Store ID": str})
+        except Exception as exc:
+            st.error(f"Could not load attrition data: {exc}")
+        else:
+            render_attrition(attrition_counts)
