@@ -150,16 +150,18 @@ def clear_dependent_filter(filter_key: str) -> None:
 DEFAULT_DAYS = 7
 
 
-def select_date_columns(columns: list[str], key_prefix: str) -> list[str] | None:
+def select_date_columns(
+    columns: list[str], key_prefix: str, default_start: date | None = None
+) -> list[str] | None:
     """Show start and end date filters and return the date columns between them.
 
-    Defaults to the last DEFAULT_DAYS dates. Returns None when the range is invalid.
+    Defaults to the last DEFAULT_DAYS dates, or from default_start on. Returns None when the range is invalid.
     """
     available = sorted(date.fromisoformat(column) for column in columns)
     if not available:
         return []
     first, last = available[0], available[-1]
-    default_start = available[-DEFAULT_DAYS:][0]
+    default_start = default_start or available[-DEFAULT_DAYS:][0]
     start_column, end_column = st.columns(2)
     with start_column:
         start_date = st.date_input(
@@ -1117,8 +1119,10 @@ st.title("Cars24 Dashboard")
 # Days without a shift before someone counts as having left (as in
 # src/PullAttrition.py), so how long after a period its exits are all known.
 EXIT_GAP_DAYS = 10
-# Weeks shown in the weekly attrition tables.
-ATTRITION_WEEKS = 12
+# Weeks and months shown by default in the Week and Month tabs.
+DEFAULT_PERIODS = {"Week": 12, "Month": 6}
+# New joiner drop-off window shown in each tab.
+DROP_OFF_DAYS = {"Week": 10, "Month": 30}
 ATTRITION_COUNTS = [
     "Active at Start",
     "Active at End",
@@ -1243,8 +1247,9 @@ def attrition_table_html(
     )
 
 
-def render_attrition(attrition: pd.DataFrame) -> None:
-    """City and Hub filters, then a monthly and a weekly attrition table for each role."""
+def render_attrition(attrition: pd.DataFrame, kind: str) -> None:
+    """City, Hub and date filters, then a weekly or monthly attrition table for each role."""
+    key_prefix = kind.lower()
     missing_columns = {
         "Hub Name", "City", "Role", "Period", "Start", "End", "Data Through", *ATTRITION_COUNTS
     }.difference(attrition.columns)
@@ -1261,9 +1266,9 @@ def render_attrition(attrition: pd.DataFrame) -> None:
         default=[],
         placeholder="All cities",
         help="Select one or more cities to filter the hubs. Clear the selection to show all hubs.",
-        key="attrition_city_filter",
+        key=f"{key_prefix}_city_filter",
         on_change=clear_dependent_filter,
-        args=("attrition_hub_filter",),
+        args=(f"{key_prefix}_hub_filter",),
     )
     if selected_cities:
         attrition = attrition[attrition["City"].isin(selected_cities)]
@@ -1273,7 +1278,7 @@ def render_attrition(attrition: pd.DataFrame) -> None:
         default=[],
         placeholder="All hubs",
         help="Select one or more hubs. Clear the selection to show all hubs in the selected cities.",
-        key="attrition_hub_filter",
+        key=f"{key_prefix}_hub_filter",
     )
     if selected_hubs:
         attrition = attrition[attrition["Hub Name"].isin(selected_hubs)]
@@ -1281,31 +1286,50 @@ def render_attrition(attrition: pd.DataFrame) -> None:
         st.info("No attrition data for the selected hubs.")
         return
 
+    attrition = attrition[attrition["Period"] == kind]
     data_through = date.fromisoformat(str(attrition["Data Through"].iloc[0]))
+    starts = sorted(date.fromisoformat(start) for start in attrition["Start"].unique())
+    selected_dates = select_date_columns(
+        [
+            (starts[0] + timedelta(days=offset)).isoformat()
+            for offset in range((data_through - starts[0]).days + 1)
+        ],
+        key_prefix,
+        starts[-DEFAULT_PERIODS[kind] :][0],
+    )
+    if not selected_dates:
+        return
+    # Keep every week or month the range touches; each one is always shown whole.
+    attrition = attrition[
+        (attrition["Start"] <= selected_dates[-1]) & (attrition["End"] >= selected_dates[0])
+    ]
     st.caption(
+        f"Shows every full {key_prefix} that the selected dates fall in. "
         f"Attendance through {data_through:%d %b %Y}. ProcessFlows has no exit dates, so "
         f"someone counts as having left after {EXIT_GAP_DAYS} days in a row without a shift "
         "at any hub, and their exit date is their last shift. A dash means the figure is not "
-        "final yet, or there is nothing to divide by. Weekly and monthly attrition are not "
-        "directly comparable."
+        "final yet, or there is nothing to divide by."
     )
     for role in SHIFT_ROLES:
         st.subheader(role)
-        for kind, drop_off_days in (("Month", 30), ("Week", 10)):
-            rows = attrition[(attrition["Role"] == role) & (attrition["Period"] == kind)]
-            periods = (
-                rows.groupby("Start")
-                .agg({"End": "first", **{column: "sum" for column in ATTRITION_COUNTS}})
-                .sort_index()
-            )
-            if kind == "Week":
-                periods = periods.tail(ATTRITION_WEEKS)
-            st.html(attrition_table_html(periods, kind, drop_off_days, data_through))
+        periods = (
+            attrition[attrition["Role"] == role]
+            .groupby("Start")
+            .agg({"End": "first", **{column: "sum" for column in ATTRITION_COUNTS}})
+            .sort_index()
+        )
+        st.html(attrition_table_html(periods, kind, DROP_OFF_DAYS[kind], data_through))
 
 
-raw_tab, daily_total_tab, day_vendor_tab, day_tab, vendor_day_tab, attrition_tab = st.tabs(
-    ["Raw", "Day", "Day x Vendor", "Hub x Day", "Hub x Vendor", "Attrition"]
-)
+(
+    raw_tab,
+    daily_total_tab,
+    week_tab,
+    month_tab,
+    day_vendor_tab,
+    day_tab,
+    vendor_day_tab,
+) = st.tabs(["Raw", "Day", "Week", "Month", "Day x Vendor", "Hub x Day", "Hub x Vendor"])
 
 with raw_tab:
     if not CSV_PATH.exists():
@@ -1332,9 +1356,17 @@ with raw_tab:
                     .st-key-day_vendor_start_date label p,
                     .st-key-day_vendor_end_date label p,
                     .st-key-day_city_filter label p,
+                    .st-key-week_city_filter label p,
+                    .st-key-month_city_filter label p,
                     .st-key-day_hub_filter label p,
+                    .st-key-week_hub_filter label p,
+                    .st-key-month_hub_filter label p,
                     .st-key-day_start_date label p,
+                    .st-key-week_start_date label p,
+                    .st-key-month_start_date label p,
                     .st-key-day_end_date label p,
+                    .st-key-week_end_date label p,
+                    .st-key-month_end_date label p,
                     .st-key-l7d_city_filter label p,
                     .st-key-l7d_hub_filter label p,
                     .st-key-vendor_day_city_filter label p,
@@ -1348,7 +1380,11 @@ with raw_tab:
                     .st-key-day_vendor_start_date [data-baseweb="input"],
                     .st-key-day_vendor_end_date [data-baseweb="input"],
                     .st-key-day_start_date [data-baseweb="input"],
+                    .st-key-week_start_date [data-baseweb="input"],
+                    .st-key-month_start_date [data-baseweb="input"],
                     .st-key-day_end_date [data-baseweb="input"],
+                    .st-key-week_end_date [data-baseweb="input"],
+                    .st-key-month_end_date [data-baseweb="input"],
                     .st-key-l7d_start_date [data-baseweb="input"],
                     .st-key-l7d_end_date [data-baseweb="input"],
                     .st-key-vendor_day_start_date [data-baseweb="input"],
@@ -1359,7 +1395,11 @@ with raw_tab:
                     .st-key-day_vendor_city_filter [data-baseweb="select"] > div,
                     .st-key-day_vendor_hub_filter [data-baseweb="select"] > div,
                     .st-key-day_city_filter [data-baseweb="select"] > div,
+                    .st-key-week_city_filter [data-baseweb="select"] > div,
+                    .st-key-month_city_filter [data-baseweb="select"] > div,
                     .st-key-day_hub_filter [data-baseweb="select"] > div,
+                    .st-key-week_hub_filter [data-baseweb="select"] > div,
+                    .st-key-month_hub_filter [data-baseweb="select"] > div,
                     .st-key-l7d_city_filter [data-baseweb="select"] > div,
                     .st-key-l7d_hub_filter [data-baseweb="select"] > div,
                     .st-key-vendor_day_city_filter [data-baseweb="select"] > div,
@@ -1370,7 +1410,11 @@ with raw_tab:
                     .st-key-day_vendor_city_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-day_vendor_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-day_city_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-week_city_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-month_city_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-day_hub_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-week_hub_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-month_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-l7d_city_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-l7d_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-vendor_day_city_filter [data-baseweb="select"]:focus-within > div,
@@ -1382,7 +1426,11 @@ with raw_tab:
                     .st-key-day_vendor_city_filter [data-baseweb="tag"],
                     .st-key-day_vendor_hub_filter [data-baseweb="tag"],
                     .st-key-day_city_filter [data-baseweb="tag"],
+                    .st-key-week_city_filter [data-baseweb="tag"],
+                    .st-key-month_city_filter [data-baseweb="tag"],
                     .st-key-day_hub_filter [data-baseweb="tag"],
+                    .st-key-week_hub_filter [data-baseweb="tag"],
+                    .st-key-month_hub_filter [data-baseweb="tag"],
                     .st-key-l7d_city_filter [data-baseweb="tag"],
                     .st-key-l7d_hub_filter [data-baseweb="tag"],
                     .st-key-vendor_day_city_filter [data-baseweb="tag"],
@@ -1393,7 +1441,11 @@ with raw_tab:
                     .st-key-day_vendor_city_filter [data-baseweb="tag"] *,
                     .st-key-day_vendor_hub_filter [data-baseweb="tag"] *,
                     .st-key-day_city_filter [data-baseweb="tag"] *,
+                    .st-key-week_city_filter [data-baseweb="tag"] *,
+                    .st-key-month_city_filter [data-baseweb="tag"] *,
                     .st-key-day_hub_filter [data-baseweb="tag"] *,
+                    .st-key-week_hub_filter [data-baseweb="tag"] *,
+                    .st-key-month_hub_filter [data-baseweb="tag"] *,
                     .st-key-l7d_city_filter [data-baseweb="tag"] *,
                     .st-key-l7d_hub_filter [data-baseweb="tag"] *,
                     .st-key-vendor_day_city_filter [data-baseweb="tag"] *,
@@ -1501,13 +1553,14 @@ with vendor_day_tab:
             )
             render_vendor_day(vendor_day_metrics, vendor_day_hubs, vendor_lookup)
 
-with attrition_tab:
-    if not ATTRITION_CSV_PATH.exists():
-        st.info("No Attrition.csv yet. Run `python3 src/PullAttrition.py` to fetch it.")
-    else:
-        try:
-            attrition_counts = pd.read_csv(ATTRITION_CSV_PATH, dtype={"Store ID": str})
-        except Exception as exc:
-            st.error(f"Could not load attrition data: {exc}")
+for attrition_kind, attrition_tab in (("Week", week_tab), ("Month", month_tab)):
+    with attrition_tab:
+        if not ATTRITION_CSV_PATH.exists():
+            st.info("No Attrition.csv yet. Run `python3 src/PullAttrition.py` to fetch it.")
         else:
-            render_attrition(attrition_counts)
+            try:
+                attrition_counts = pd.read_csv(ATTRITION_CSV_PATH, dtype={"Store ID": str})
+            except Exception as exc:
+                st.error(f"Could not load attrition data: {exc}")
+            else:
+                render_attrition(attrition_counts, attrition_kind)
