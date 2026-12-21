@@ -1,6 +1,6 @@
 import base64
 import html
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import altair as alt
@@ -15,6 +15,7 @@ CSV_PATH = DATA_DIR / "GSHubs.csv"
 ATTENDANCE_CSV_PATH = DATA_DIR / "AttendanceMetrics.csv"
 VENDORS_CSV_PATH = DATA_DIR / "fixed" / "Vendors.csv"
 SHIFTS_CSV_PATH = DATA_DIR / "ScheduledShifts.csv"
+ATTRITION_CSV_PATH = DATA_DIR / "Attrition.csv"
 ACCENT_BLUE = "#1976D2"
 RED_CMAP = LinearSegmentedColormap.from_list(
     "attendance_reds", ["#C62828", "#FDE0DD"]
@@ -149,16 +150,18 @@ def clear_dependent_filter(filter_key: str) -> None:
 DEFAULT_DAYS = 7
 
 
-def select_date_columns(columns: list[str], key_prefix: str) -> list[str] | None:
+def select_date_columns(
+    columns: list[str], key_prefix: str, default_start: date | None = None
+) -> list[str] | None:
     """Show start and end date filters and return the date columns between them.
 
-    Defaults to the last DEFAULT_DAYS dates. Returns None when the range is invalid.
+    Defaults to the last DEFAULT_DAYS dates, or from default_start on. Returns None when the range is invalid.
     """
     available = sorted(date.fromisoformat(column) for column in columns)
     if not available:
         return []
     first, last = available[0], available[-1]
-    default_start = available[-DEFAULT_DAYS:][0]
+    default_start = default_start or available[-DEFAULT_DAYS:][0]
     start_column, end_column = st.columns(2)
     with start_column:
         start_date = st.date_input(
@@ -1113,9 +1116,350 @@ def shift_table_html(
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
 st.title("Cars24 Dashboard")
 
-raw_tab, daily_total_tab, day_vendor_tab, day_tab, vendor_day_tab = st.tabs(
-    ["Raw", "Day", "Day x Vendor", "Hub x Day", "Hub x Vendor"]
-)
+# Days without a shift before someone counts as having left (as in
+# src/PullAttrition.py), so how long after a period its exits are all known.
+EXIT_GAP_DAYS = 10
+# Weeks and months shown by default in the Week and Month tabs.
+DEFAULT_PERIODS = {"Week": 12, "Month": 6}
+# New joiner drop-off window shown in each tab.
+DROP_OFF_DAYS = {"Week": 10, "Month": 30}
+ATTRITION_COUNTS = [
+    "Active at Start",
+    "Active at End",
+    "Left",
+    "New Joiners",
+    "Left Within 10 Days",
+    "Left Within 30 Days",
+]
+
+
+# One fixed colour per role, so filters never repaint a line.
+ROLE_COLORS = {"CC": "#257DE0", "MST": "#F47230", "SG": "#00B894", "HK": "#F2A600"}
+
+
+def settled_flags(
+    ends: list[date], drop_off_days: int, data_through: date
+) -> tuple[list[bool], list[bool]]:
+    """Per period: whether its attrition and its new joiner drop-off are final.
+
+    Exits are only known EXIT_GAP_DAYS after a period's last day, and a joiner
+    on that last day needs the drop-off window as well.
+    """
+    return (
+        [data_through >= end + timedelta(days=EXIT_GAP_DAYS) for end in ends],
+        [
+            data_through >= end + timedelta(days=drop_off_days - 1 + EXIT_GAP_DAYS)
+            for end in ends
+        ],
+    )
+
+
+def period_label(start: date, end: date, kind: str) -> str:
+    if kind == "Month":
+        return f"{start:%b %Y}"
+    return f"{start:%b} {start.day} – {end:%b} {end.day}"
+
+
+def attrition_chart_data(
+    periods_by_role: dict[str, pd.DataFrame], kind: str, drop_off_days: int, data_through: date
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Attrition and drop-off shares per role and period, leaving out ones not final yet."""
+    attrition_rows, drop_rows = [], []
+    for role, periods in periods_by_role.items():
+        ends = [date.fromisoformat(value) for value in periods["End"]]
+        settled, drop_settled = settled_flags(ends, drop_off_days, data_through)
+        for (start_text, row), end, known, drop_known in zip(
+            periods.iterrows(), ends, settled, drop_settled
+        ):
+            start = date.fromisoformat(start_text)
+            point = {
+                "Role": role,
+                "Start": start_text,
+                "Axis": f"{start:%b %Y}" if kind == "Month" else f"{start:%b} {start.day}",
+                "Period": period_label(start, end, kind),
+            }
+            for rows, is_known, top, bottom in (
+                (
+                    attrition_rows,
+                    known,
+                    row["Left"],
+                    (row["Active at Start"] + row["Active at End"]) / 2,
+                ),
+                (
+                    drop_rows,
+                    drop_known,
+                    row[f"Left Within {drop_off_days} Days"],
+                    row["New Joiners"],
+                ),
+            ):
+                if is_known and bottom:
+                    rows.append({**point, "Share": top / bottom, "Top": top, "Bottom": bottom})
+    return pd.DataFrame(attrition_rows), pd.DataFrame(drop_rows)
+
+
+def render_attrition_chart(
+    data: pd.DataFrame, title: str, kind: str, top_label: str, bottom_label: str
+) -> None:
+    """Line chart of one percentage by week or month, with one line per role."""
+    st.markdown(f"**{title}**")
+    if data.empty:
+        st.info(f"No final {title} for the selected dates yet.")
+        return
+    axis_style = {
+        "labelColor": MUTED_TEXT_COLOR,
+        "titleColor": MUTED_TEXT_COLOR,
+        "domainColor": "#D0D5DB",
+        "tickColor": "#D0D5DB",
+        "gridColor": "#EEF0F2",
+    }
+    order = data.drop_duplicates("Start").sort_values("Start")["Axis"].tolist()
+    x = alt.X(
+        "Axis:N",
+        sort=order,
+        title="Week starting" if kind == "Week" else None,
+        scale=alt.Scale(type="point", padding=0.3),
+        axis=alt.Axis(labelAngle=0, labelOverlap=True, grid=False, **axis_style),
+    )
+    y = alt.Y(
+        "Share:Q",
+        title=None,
+        scale=alt.Scale(zero=True),
+        axis=alt.Axis(format=".0%", tickCount=5, **axis_style),
+    )
+    color = alt.Color(
+        "Role:N",
+        scale=alt.Scale(domain=list(ROLE_COLORS), range=list(ROLE_COLORS.values())),
+        legend=alt.Legend(
+            title=None, orient="top", labelColor=TEXT_COLOR, symbolStrokeWidth=2
+        ),
+    )
+    base = alt.Chart(data).encode(x=x, y=y, color=color)
+    lines = base.mark_line(strokeWidth=2, strokeCap="round", strokeJoin="round")
+    points = base.mark_point(
+        filled=True, size=64, stroke="white", strokeWidth=1.5, opacity=1
+    )
+    hit_targets = base.mark_point(size=400, opacity=0, filled=True).encode(
+        tooltip=[
+            alt.Tooltip("Role:N"),
+            alt.Tooltip("Period:N", title=kind),
+            alt.Tooltip("Share:Q", title=title, format=".1%"),
+            alt.Tooltip("Top:Q", title=top_label, format=".0f"),
+            alt.Tooltip("Bottom:Q", title=bottom_label, format=".1~f"),
+        ]
+    )
+    st.altair_chart(
+        alt.layer(lines, points, hit_targets)
+        .properties(height=300)
+        .configure_view(strokeWidth=0),
+        use_container_width=True,
+    )
+
+
+def attrition_table_html(
+    periods: pd.DataFrame, kind: str, drop_off_days: int, data_through: date
+) -> str:
+    """HTML table for one role: attrition and new joiner drop-off for each period.
+
+    A period shows a dash until every exit in it can be known.
+    """
+    starts = [date.fromisoformat(value) for value in periods.index]
+    ends = [date.fromisoformat(value) for value in periods["End"]]
+    settled, drop_settled = settled_flags(ends, drop_off_days, data_through)
+    finished = [data_through >= end for end in ends]
+    start_settled = [
+        data_through >= start + timedelta(days=EXIT_GAP_DAYS - 1) for start in starts
+    ]
+    average_active = (periods["Active at Start"] + periods["Active at End"]) / 2
+    drop_column = f"Left Within {drop_off_days} Days"
+    pending = '<td title="Not final yet: later shifts can still change this">&ndash;</td>'
+
+    def count_row(label: str, help_text: str, values, known: list[bool]) -> str:
+        shown = [value for value, is_known in zip(values, known) if is_known]
+        average = f"{sum(shown) / len(shown):.1f}" if shown else "&ndash;"
+        return (
+            f'<tr><td title="{html.escape(help_text, quote=True)}">{label}</td>'
+            f"<td>{average}</td>"
+            + "".join(
+                f"<td>{value:.0f}</td>" if is_known else pending
+                for value, is_known in zip(values, known)
+            )
+            + "</tr>"
+        )
+
+    def share_row(label: str, help_text: str, tops, bottoms, known: list[bool]) -> str:
+        def share(top: float, bottom: float) -> str:
+            return f"{top / bottom:.1%}" if bottom else "&ndash;"
+
+        total = share(
+            sum(top for top, is_known in zip(tops, known) if is_known),
+            sum(bottom for bottom, is_known in zip(bottoms, known) if is_known),
+        )
+        return (
+            f'<tr><td title="{html.escape(help_text, quote=True)}"><b>{label}</b></td>'
+            f"<td><b>{total}</b></td>"
+            + "".join(
+                f"<td><b>{share(top, bottom)}</b></td>" if is_known else pending
+                for top, bottom, is_known in zip(tops, bottoms, known)
+            )
+            + "</tr>"
+        )
+
+    name = f"{kind}ly"
+    labels = [period_label(start, end, kind) for start, end in zip(starts, ends)]
+    return (
+        SHIFT_TABLE_CSS
+        + '<div class="shift-table-wrap"><table class="shift-table">'
+        + f"<tr><th>{name}</th>"
+        + '<th title="Over the periods that are final. Each % is total over total, '
+        'so bigger periods count for more.">Average</th>'
+        + "".join(f"<th>{html.escape(label)}</th>" for label in labels)
+        + "</tr>"
+        + count_row(
+            "Active at Start",
+            "Active when the period began, including people on a day off",
+            periods["Active at Start"],
+            start_settled,
+        )
+        + count_row(
+            "Active at End", "Active when the period ended", periods["Active at End"], settled
+        )
+        + count_row(
+            "Left",
+            f"Last shift in the period, then none at any hub for {EXIT_GAP_DAYS} days",
+            periods["Left"],
+            settled,
+        )
+        + share_row(
+            f"{name} Attrition %",
+            "Left divided by the average of active at start and active at end",
+            periods["Left"],
+            average_active,
+            settled,
+        )
+        + count_row(
+            "New Joiners",
+            "First shift ever in the period; rejoiners and hub or vendor changes not included",
+            periods["New Joiners"],
+            finished,
+        )
+        + count_row(
+            drop_column,
+            f"New joiners of this period whose last shift was in their first {drop_off_days} days",
+            periods[drop_column],
+            drop_settled,
+        )
+        + share_row(
+            f"{drop_off_days}-Day Drop-Off %",
+            f"Left within {drop_off_days} days divided by new joiners, by joining {kind.lower()}",
+            periods[drop_column],
+            periods["New Joiners"],
+            drop_settled,
+        )
+        + "</table></div>"
+    )
+
+
+def render_attrition(attrition: pd.DataFrame, kind: str) -> None:
+    """City, Hub and date filters, then a weekly or monthly attrition table for each role."""
+    key_prefix = kind.lower()
+    missing_columns = {
+        "Hub Name", "City", "Role", "Period", "Start", "End", "Data Through", *ATTRITION_COUNTS
+    }.difference(attrition.columns)
+    if missing_columns:
+        st.error(
+            f"Attrition.csv is missing columns: {', '.join(sorted(missing_columns))}. "
+            "Run `python3 src/PullAttrition.py` to rebuild it."
+        )
+        return
+    attrition = attrition.assign(City=attrition["City"].fillna("").astype(str).str.strip())
+    selected_cities = st.multiselect(
+        "City",
+        options=sorted(city for city in attrition["City"].unique() if city),
+        default=[],
+        placeholder="All cities",
+        help="Select one or more cities to filter the hubs. Clear the selection to show all hubs.",
+        key=f"{key_prefix}_city_filter",
+        on_change=clear_dependent_filter,
+        args=(f"{key_prefix}_hub_filter",),
+    )
+    if selected_cities:
+        attrition = attrition[attrition["City"].isin(selected_cities)]
+    selected_hubs = st.multiselect(
+        "Hub",
+        options=sorted(attrition["Hub Name"].dropna().astype(str).unique()),
+        default=[],
+        placeholder="All hubs",
+        help="Select one or more hubs. Clear the selection to show all hubs in the selected cities.",
+        key=f"{key_prefix}_hub_filter",
+    )
+    if selected_hubs:
+        attrition = attrition[attrition["Hub Name"].isin(selected_hubs)]
+    if attrition.empty:
+        st.info("No attrition data for the selected hubs.")
+        return
+
+    attrition = attrition[attrition["Period"] == kind]
+    data_through = date.fromisoformat(str(attrition["Data Through"].iloc[0]))
+    starts = sorted(date.fromisoformat(start) for start in attrition["Start"].unique())
+    selected_dates = select_date_columns(
+        [
+            (starts[0] + timedelta(days=offset)).isoformat()
+            for offset in range((data_through - starts[0]).days + 1)
+        ],
+        key_prefix,
+        starts[-DEFAULT_PERIODS[kind] :][0],
+    )
+    if not selected_dates:
+        return
+    # Keep every week or month the range touches; each one is always shown whole.
+    attrition = attrition[
+        (attrition["Start"] <= selected_dates[-1]) & (attrition["End"] >= selected_dates[0])
+    ]
+    st.caption(
+        f"Shows every full {key_prefix} that the selected dates fall in. "
+        f"Attendance through {data_through:%d %b %Y}. ProcessFlows has no exit dates, so "
+        f"someone counts as having left after {EXIT_GAP_DAYS} days in a row without a shift "
+        "at any hub, and their exit date is their last shift. A dash means the figure is not "
+        "final yet, or there is nothing to divide by."
+    )
+    drop_off_days = DROP_OFF_DAYS[kind]
+    periods_by_role = {}
+    for role in SHIFT_ROLES:
+        st.subheader(role)
+        periods = (
+            attrition[attrition["Role"] == role]
+            .groupby("Start")
+            .agg({"End": "first", **{column: "sum" for column in ATTRITION_COUNTS}})
+            .sort_index()
+        )
+        st.html(attrition_table_html(periods, kind, drop_off_days, data_through))
+        periods_by_role[role] = periods
+
+    st.subheader("Trends")
+    attrition_shares, drop_shares = attrition_chart_data(
+        periods_by_role, kind, drop_off_days, data_through
+    )
+    render_attrition_chart(
+        attrition_shares, f"{kind}ly Attrition %", kind, "Left", "Average active"
+    )
+    render_attrition_chart(
+        drop_shares,
+        f"{drop_off_days}-Day Drop-Off %",
+        kind,
+        f"Left within {drop_off_days} days",
+        "New joiners",
+    )
+
+
+(
+    raw_tab,
+    daily_total_tab,
+    week_tab,
+    month_tab,
+    day_vendor_tab,
+    day_tab,
+    vendor_day_tab,
+) = st.tabs(["Raw", "Day", "Week", "Month", "Day x Vendor", "Hub x Day", "Hub x Vendor"])
 
 with raw_tab:
     if not CSV_PATH.exists():
@@ -1142,9 +1486,17 @@ with raw_tab:
                     .st-key-day_vendor_start_date label p,
                     .st-key-day_vendor_end_date label p,
                     .st-key-day_city_filter label p,
+                    .st-key-week_city_filter label p,
+                    .st-key-month_city_filter label p,
                     .st-key-day_hub_filter label p,
+                    .st-key-week_hub_filter label p,
+                    .st-key-month_hub_filter label p,
                     .st-key-day_start_date label p,
+                    .st-key-week_start_date label p,
+                    .st-key-month_start_date label p,
                     .st-key-day_end_date label p,
+                    .st-key-week_end_date label p,
+                    .st-key-month_end_date label p,
                     .st-key-l7d_city_filter label p,
                     .st-key-l7d_hub_filter label p,
                     .st-key-vendor_day_city_filter label p,
@@ -1158,7 +1510,11 @@ with raw_tab:
                     .st-key-day_vendor_start_date [data-baseweb="input"],
                     .st-key-day_vendor_end_date [data-baseweb="input"],
                     .st-key-day_start_date [data-baseweb="input"],
+                    .st-key-week_start_date [data-baseweb="input"],
+                    .st-key-month_start_date [data-baseweb="input"],
                     .st-key-day_end_date [data-baseweb="input"],
+                    .st-key-week_end_date [data-baseweb="input"],
+                    .st-key-month_end_date [data-baseweb="input"],
                     .st-key-l7d_start_date [data-baseweb="input"],
                     .st-key-l7d_end_date [data-baseweb="input"],
                     .st-key-vendor_day_start_date [data-baseweb="input"],
@@ -1169,7 +1525,11 @@ with raw_tab:
                     .st-key-day_vendor_city_filter [data-baseweb="select"] > div,
                     .st-key-day_vendor_hub_filter [data-baseweb="select"] > div,
                     .st-key-day_city_filter [data-baseweb="select"] > div,
+                    .st-key-week_city_filter [data-baseweb="select"] > div,
+                    .st-key-month_city_filter [data-baseweb="select"] > div,
                     .st-key-day_hub_filter [data-baseweb="select"] > div,
+                    .st-key-week_hub_filter [data-baseweb="select"] > div,
+                    .st-key-month_hub_filter [data-baseweb="select"] > div,
                     .st-key-l7d_city_filter [data-baseweb="select"] > div,
                     .st-key-l7d_hub_filter [data-baseweb="select"] > div,
                     .st-key-vendor_day_city_filter [data-baseweb="select"] > div,
@@ -1180,7 +1540,11 @@ with raw_tab:
                     .st-key-day_vendor_city_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-day_vendor_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-day_city_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-week_city_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-month_city_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-day_hub_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-week_hub_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-month_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-l7d_city_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-l7d_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-vendor_day_city_filter [data-baseweb="select"]:focus-within > div,
@@ -1192,7 +1556,11 @@ with raw_tab:
                     .st-key-day_vendor_city_filter [data-baseweb="tag"],
                     .st-key-day_vendor_hub_filter [data-baseweb="tag"],
                     .st-key-day_city_filter [data-baseweb="tag"],
+                    .st-key-week_city_filter [data-baseweb="tag"],
+                    .st-key-month_city_filter [data-baseweb="tag"],
                     .st-key-day_hub_filter [data-baseweb="tag"],
+                    .st-key-week_hub_filter [data-baseweb="tag"],
+                    .st-key-month_hub_filter [data-baseweb="tag"],
                     .st-key-l7d_city_filter [data-baseweb="tag"],
                     .st-key-l7d_hub_filter [data-baseweb="tag"],
                     .st-key-vendor_day_city_filter [data-baseweb="tag"],
@@ -1203,7 +1571,11 @@ with raw_tab:
                     .st-key-day_vendor_city_filter [data-baseweb="tag"] *,
                     .st-key-day_vendor_hub_filter [data-baseweb="tag"] *,
                     .st-key-day_city_filter [data-baseweb="tag"] *,
+                    .st-key-week_city_filter [data-baseweb="tag"] *,
+                    .st-key-month_city_filter [data-baseweb="tag"] *,
                     .st-key-day_hub_filter [data-baseweb="tag"] *,
+                    .st-key-week_hub_filter [data-baseweb="tag"] *,
+                    .st-key-month_hub_filter [data-baseweb="tag"] *,
                     .st-key-l7d_city_filter [data-baseweb="tag"] *,
                     .st-key-l7d_hub_filter [data-baseweb="tag"] *,
                     .st-key-vendor_day_city_filter [data-baseweb="tag"] *,
@@ -1310,3 +1682,15 @@ with vendor_day_tab:
                 vendor_day_hubs["City"].fillna("").astype(str).str.strip()
             )
             render_vendor_day(vendor_day_metrics, vendor_day_hubs, vendor_lookup)
+
+for attrition_kind, attrition_tab in (("Week", week_tab), ("Month", month_tab)):
+    with attrition_tab:
+        if not ATTRITION_CSV_PATH.exists():
+            st.info("No Attrition.csv yet. Run `python3 src/PullAttrition.py` to fetch it.")
+        else:
+            try:
+                attrition_counts = pd.read_csv(ATTRITION_CSV_PATH, dtype={"Store ID": str})
+            except Exception as exc:
+                st.error(f"Could not load attrition data: {exc}")
+            else:
+                render_attrition(attrition_counts, attrition_kind)
