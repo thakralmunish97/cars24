@@ -833,7 +833,7 @@ def render_scheduled_shifts(
         fulfilled = hub_fulfilled.sum().reindex(shift_dates, fill_value=0)
         # Present shifts are the denominator for Adherence % and OTIF %, as in
         # ProcessFlows; they leave out walk-ins, which Fulfillment counts.
-        present, on_time, otif, tasks_assigned, tasks_completed = (
+        present, on_time, otif, tasks_assigned, tasks_completed, ratings_count, rating_sum = (
             by_hub((roles == role) & (metric_names == metric))
             .sum()
             .reindex(shift_dates, fill_value=0)
@@ -844,6 +844,8 @@ def render_scheduled_shifts(
                 "OTIF_SHIFTS",
                 "TASKS_ASSIGNED",
                 "TASKS_COMPLETED",
+                "RATINGS_COUNT",
+                "RATING_SUM",
             )
         )
         # Hubs above 100% fulfillment: more shifts fulfilled than scheduled.
@@ -880,6 +882,8 @@ def render_scheduled_shifts(
                 otif,
                 tasks_assigned,
                 tasks_completed,
+                ratings_count,
+                rating_sum,
                 role,
             )
         )
@@ -937,9 +941,11 @@ def shift_table_html(
     otif,
     tasks_assigned,
     tasks_completed,
+    ratings_count,
+    rating_sum,
     role: str,
 ) -> str:
-    """HTML table: blackout hubs, scheduled shifts, fulfillment, adherence, OTIF and tasks.
+    """HTML table: blackout hubs, scheduled shifts, fulfillment, adherence, OTIF, tasks and audits.
 
     Number of Blackout Hubs expands to the blackout hubs for each day, and
     Fulfillment % expands to the hubs above 100% fulfillment.
@@ -954,8 +960,9 @@ def shift_table_html(
         f"{BLACKOUT_LOOKBACK_DAYS} days are not functioning and are left out. "
         "Each % here is the total over the selected dates: fulfilled over "
         "scheduled shifts, on-time or OTIF over present shifts, and tasks "
-        "completed over tasks assigned. Tasks per present manpower is total "
-        "tasks assigned over total present shifts.",
+        "completed over tasks assigned, and tasks audited over tasks completed. "
+        "Tasks per present manpower is total tasks assigned over total present "
+        "shifts, and Average Rating is over every rating given.",
         quote=True,
     )
 
@@ -1046,11 +1053,11 @@ def shift_table_html(
         + percentage_cells(otif, present)
         + "</tr>"
     )
-    def ratio_cells(numerators, denominators) -> str:
-        """Total over the selected dates first, then each day, to one decimal."""
+    def ratio_cells(numerators, denominators, decimals: int = 1) -> str:
+        """Total over the selected dates first, then each day."""
 
         def ratio(top: float, bottom: float) -> str:
-            return f"{top / bottom:.1f}" if bottom else "&ndash;"
+            return f"{top / bottom:.{decimals}f}" if bottom else "&ndash;"
 
         total = ratio(float(sum(numerators)), float(sum(denominators)))
         return f"<td>{total}</td>" + "".join(
@@ -1073,6 +1080,19 @@ def shift_table_html(
         + percentage_cells(tasks_completed, tasks_assigned)
         + "</tr>"
     )
+    # Average Rating weighs each hub by how many ratings it got, so it is the
+    # average over every rating given, not an average of hub averages.
+    audit_rows = (
+        '<tr><td title="Average rating over every audited task">Average Rating</td>'
+        + ratio_cells(rating_sum, ratings_count, decimals=2)
+        + "</tr>"
+        '<tr><td title="Tasks that got a rating">Number of Tasks Audited</td>'
+        + number_cells(ratings_count)
+        + "</tr>"
+        '<tr><td title="Tasks audited divided by tasks completed">Audit %</td>'
+        + percentage_cells(ratings_count, tasks_completed)
+        + "</tr>"
+    )
     return (
         SHIFT_TABLE_CSS
         + '<div class="shift-table-wrap"><table class="shift-table">'
@@ -1085,6 +1105,7 @@ def shift_table_html(
         + over_row
         + adherence_rows
         + task_rows
+        + audit_rows
         + "</table></div>"
     )
 
