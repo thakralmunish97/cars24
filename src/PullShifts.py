@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch daily shift and task counts (scheduled, fulfilled, present, on time, OTIF, tasks assigned and completed) per hub and role from the ProcessFlows roster, pulling only dates not already saved."""
+"""Fetch daily shift and task counts (scheduled, fulfilled, present, on time, OTIF, tasks assigned and completed, ratings) per hub and role from the ProcessFlows roster, pulling dates not already saved and re-pulling the last 28 days."""
 
 from __future__ import annotations
 
@@ -39,17 +39,30 @@ METRICS = {
     "OTIF_SHIFTS": "otif",
     "TASKS_ASSIGNED": "tasks_assigned",
     "TASKS_COMPLETED": "tasks_completed",
+    "RATINGS_COUNT": "ratings_count",
+    # Sum of the ratings given: the cell's avg_rating times its ratings_count,
+    # so averages can be combined across hubs and days weighted by count.
+    "RATING_SUM": "avg_rating",
 }
+# Most recent dates re-pulled on every run even if already saved, because
+# audits (ratings) and corrections are recorded after the day itself.
+REFRESH_DAYS = 28
 # Roles shown in the dashboard and their ProcessFlows role IDs, in display order.
 ROLES = {"CC": 9, "MST": 23, "SG": 10, "HK": 8}
 KEY_COLUMNS = ["Store ID", "Hub Name", "City", "Role", "metric"]
 
 # Hub details by store ID: Hub Name and City.
 Hubs = dict[str, dict[str, str]]
-# One metric for one role: store ID -> day -> count.
-Counts = dict[str, dict[date, int]]
+# One metric for one role: store ID -> day -> count (a float for RATING_SUM).
+Counts = dict[str, dict[date, float]]
 # Every saved series: (role, metric) -> counts.
 Series = dict[tuple[str, str], Counts]
+
+
+def number(value: float) -> float:
+    """A whole number as an int, anything else rounded to 2 decimals."""
+    value = round(float(value), 2)
+    return int(value) if value.is_integer() else value
 
 
 def empty_series() -> Series:
@@ -103,8 +116,15 @@ def fetch_shifts(
             raw = cell.get("_raw") if isinstance(cell.get("_raw"), dict) else {}
             for metric, field in METRICS.items():
                 value = cell.get(field, raw.get(field))
+                if metric == "RATING_SUM":
+                    rated = raw.get("ratings_count", cell.get("ratings_count"))
+                    value = (
+                        round(value * rated, 2)
+                        if isinstance(value, (int, float)) and isinstance(rated, (int, float))
+                        else 0
+                    )
                 if isinstance(value, (int, float)):
-                    counts[metric].setdefault(store_id, {})[day] = int(value)
+                    counts[metric].setdefault(store_id, {})[day] = number(value)
     return hubs, counts
 
 
@@ -147,7 +167,7 @@ def load_saved(path: Path) -> tuple[Hubs, Series, dict[str, set[date]]]:
                 if not value:
                     continue
                 try:
-                    days[day] = int(float(value))
+                    days[day] = number(value)
                 except ValueError:
                     continue
                 filled[key].add(day)
@@ -248,9 +268,9 @@ def main() -> None:
     parser.add_argument(
         "--refresh-days",
         type=int,
-        default=0,
+        default=REFRESH_DAYS,
         help="Also re-pull this many most recent dates even if already saved "
-        "(default: 0).",
+        f"(default: {REFRESH_DAYS}; 0 pulls only missing dates).",
     )
     parser.add_argument(
         "--full-refresh",
