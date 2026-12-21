@@ -3,5 +3,3 @@ __pycache__/
 *.py[cod]
 service-account*.json
 credentials/
-# Leaderboard workbook downloads hold employee ID and bank details.
-*.xlsx

@@ -16,7 +16,7 @@ ATTENDANCE_CSV_PATH = DATA_DIR / "AttendanceMetrics.csv"
 VENDORS_CSV_PATH = DATA_DIR / "fixed" / "Vendors.csv"
 SHIFTS_CSV_PATH = DATA_DIR / "ScheduledShifts.csv"
 ATTRITION_CSV_PATH = DATA_DIR / "Attrition.csv"
-LEADERBOARD_CSV_PATH = DATA_DIR / "HubLeaderboard.csv"
+HUB_PEOPLE_DIR = DATA_DIR / "HubPeople"
 ACCENT_BLUE = "#1976D2"
 RED_CMAP = LinearSegmentedColormap.from_list(
     "attendance_reds", ["#C62828", "#FDE0DD"]
@@ -1446,36 +1446,99 @@ def render_attrition(attrition: pd.DataFrame, kind: str) -> None:
     )
 
 
-HUB_SCORES = [
-    "Composite Score",
-    "CC Score",
-    "CC Punctuality",
-    "CC Tasks",
-    "CC Rating",
-    "SG Score",
-    "HK Score",
-    "MST Score",
-    "YM Score",
-    "HH Score",
-    "Delivery Adherence",
-]
+# Points per part of a role's score, out of 100.
+PUNCTUALITY_POINTS = 20
+TASK_POINTS = 40
+RATING_POINTS = 40
+# How much each role counts in the Composite Score, relative to the others.
+ROLE_WEIGHTS = {"CC": 20, "SG": 10, "HK": 15, "MST": 7.5}
+CC_PARTS = ["CC Punctuality", "CC Tasks", "CC Rating"]
+HUB_PEOPLE_COLUMNS = {
+    "Date", "Store ID", "Hub Name", "City", "Role", "Person ID", "Fulfilment",
+    "Present Shifts", "Adherence", "Tasks Assigned", "Tasks Completed", "Average Rating",
+}
 
 
-def render_hub_leaderboard(board: pd.DataFrame) -> None:
-    """A City filter, then one row per hub ranked by month-to-date Composite Score."""
-    missing_columns = {"Rank", "Hub Name", "City", "Start", "End", *HUB_SCORES}.difference(
-        board.columns
+def score_people(days: pd.DataFrame) -> pd.DataFrame:
+    """Month totals with task and rating points for each person in a role at a hub.
+
+    Blank points are left out of the hub's average.
+    """
+    assigned = days["Tasks Assigned"].where(days["Tasks Assigned"] > 0)
+    days = days.assign(completion=days["Tasks Completed"] / assigned)
+    people = (
+        days.groupby(["Role", "Store ID", "Person ID"])
+        .agg(
+            attended=("Fulfilment", "sum"),
+            present=("Present Shifts", "sum"),
+            on_time=("Adherence", "sum"),
+            assigned=("Tasks Assigned", "sum"),
+            completed=("Tasks Completed", "sum"),
+            completion=("completion", "mean"),
+            rating=("Average Rating", "mean"),
+        )
+        .reset_index()
     )
+    absent = people["attended"] == 0
+    no_tasks = people["assigned"] == 0
+    # The last rule applied wins, so the strongest rule comes last.
+    tasks = people["completion"] * TASK_POINTS
+    people["task_points"] = tasks.mask(no_tasks, TASK_POINTS).mask(absent, 0)
+    rating = people["rating"].fillna(0) / 5 * RATING_POINTS
+    unrated = (people["completed"] > 0) & people["rating"].isna()
+    people["rating_points"] = (
+        rating.mask(no_tasks, RATING_POINTS).mask(absent, 0).mask(unrated)
+    )
+    return people
+
+
+def hub_leaderboard(days: pd.DataFrame) -> pd.DataFrame:
+    """One row per hub with its role scores, ranked by Composite Score."""
+    people = score_people(days)
+    board = days.groupby("Store ID")[["Hub Name", "City"]].last()
+    for role in ROLE_WEIGHTS:
+        hubs = people[people["Role"] == role].groupby("Store ID")
+        totals = hubs[["present", "on_time", "assigned", "completed"]].sum()
+        punctuality = (
+            PUNCTUALITY_POINTS * totals["on_time"] / totals["present"].where(totals["present"] > 0)
+        )
+        if role == "CC":
+            tasks = hubs["task_points"].mean()
+        else:
+            tasks = (
+                TASK_POINTS
+                * totals["completed"]
+                / totals["assigned"].where(totals["assigned"] > 0)
+            )
+        rating = hubs["rating_points"].mean()
+        if role == "MST":
+            rating = rating.fillna(0) * 0 + RATING_POINTS
+        if role == "CC":
+            for column, part in zip(CC_PARTS, (punctuality, tasks, rating)):
+                board[column] = part
+        # A part that can't be calculated leaves the whole score blank.
+        board[f"{role} Score"] = punctuality + tasks + rating
+    board["Composite Score"] = sum(
+        board[f"{role} Score"].fillna(0) * weight for role, weight in ROLE_WEIGHTS.items()
+    ) / sum(ROLE_WEIGHTS.values())
+    board["Rank"] = board["Composite Score"].rank(ascending=False, method="min").astype(int)
+    return board.sort_values(["Rank", "Hub Name"]).reset_index()
+
+
+def render_hub_leaderboard(days: pd.DataFrame) -> None:
+    """A City filter, then one row per hub ranked by month-to-date Composite Score."""
+    missing_columns = HUB_PEOPLE_COLUMNS.difference(days.columns)
     if missing_columns:
         st.error(
-            f"HubLeaderboard.csv is missing columns: {', '.join(sorted(missing_columns))}. "
-            "Run `python3 src/HubLeaderboard.py` to rebuild it."
+            f"The HubPeople data is missing columns: {', '.join(sorted(missing_columns))}. "
+            "Run `python3 src/PullHubPeople.py` to rebuild it."
         )
         return
-    if board.empty:
-        st.info("No hubs have been scored yet.")
+    if days.empty:
+        st.info("No person-level data for this month yet.")
         return
-    board = board.assign(City=board["City"].fillna("").astype(str).str.strip())
+    board = hub_leaderboard(days)
+    board["City"] = board["City"].fillna("").astype(str).str.strip()
     selected_cities = st.multiselect(
         "City",
         options=sorted(city for city in board["City"].unique() if city),
@@ -1484,20 +1547,24 @@ def render_hub_leaderboard(board: pd.DataFrame) -> None:
         help="Ranks stay those among all hubs.",
         key="leaderboard_city_filter",
     )
-    start = date.fromisoformat(str(board["Start"].iloc[0]))
-    end = date.fromisoformat(str(board["End"].iloc[0]))
     if selected_cities:
         board = board[board["City"].isin(selected_cities)]
+    start = date.fromisoformat(days["Date"].min())
+    end = date.fromisoformat(days["Date"].max())
     st.caption(
-        f"Month to date, {start:%d %b} to {end:%d %b %Y}. Scores are out of 100. "
-        "CC Score adds punctuality (20), tasks (40) and rating (40). "
-        "A dash can't be calculated and counts as 0 in the Composite Score."
+        f"Month to date, {start:%d %b} to {end:%d %b %Y}. Scores are out of 100: "
+        "punctuality (20), tasks (40) and rating (40). The Composite Score covers CC, SG, "
+        "HK and MST only. A dash can't be calculated and counts as 0."
     )
-    table = board.sort_values(["Rank", "Hub Name"])[["Rank", "Hub Name", "City", *HUB_SCORES]]
+    scores = [
+        "Composite Score", "CC Score", *CC_PARTS, "SG Score", "HK Score", "MST Score",
+    ]
     st.dataframe(
-        table.style.format({score: "{:.2f}" for score in HUB_SCORES}, na_rep="-"),
+        board[["Rank", "Hub Name", "City", *scores]].style.format(
+            {score: "{:.2f}" for score in scores}, na_rep="-"
+        ),
         hide_index=True,
-        height=36 * (len(table) + 1),
+        height=36 * (len(board) + 1),
         width="stretch",
     )
 
@@ -1748,12 +1815,14 @@ for attrition_kind, attrition_tab in (("Week", week_tab), ("Month", month_tab)):
                 render_attrition(attrition_counts, attrition_kind)
 
 with hub_tab:
-    if not LEADERBOARD_CSV_PATH.exists():
-        st.info("No HubLeaderboard.csv yet. Run `python3 src/HubLeaderboard.py` to create it.")
+    # One file per month; the leaderboard covers the latest.
+    people_paths = sorted(HUB_PEOPLE_DIR.glob("????-??.csv"))
+    if not people_paths:
+        st.info("No person-level data yet. Run `python3 src/PullHubPeople.py` to fetch it.")
     else:
         try:
-            leaderboard = pd.read_csv(LEADERBOARD_CSV_PATH)
+            person_days = pd.read_csv(people_paths[-1])
         except Exception as exc:
-            st.error(f"Could not load the hub leaderboard: {exc}")
+            st.error(f"Could not load person-level data: {exc}")
         else:
-            render_hub_leaderboard(leaderboard)
+            render_hub_leaderboard(person_days)
