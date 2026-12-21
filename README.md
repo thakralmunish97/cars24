@@ -12,6 +12,10 @@ Requests cover at most 31 dates each and are retried on timeouts and server erro
 
 `streamlit_app.py` displays the hub list in a `Raw` tab, daily car cleaner metrics in a `Day` tab, and per-vendor seven-day average metrics in a `Vendor x Day` tab. Above its charts, the `Day` tab has one scheduled shifts table each for CC, MST, SG and HK. Each has a `Number of Blackout Hubs` row (selected hubs with no shifts of that role scheduled that day, leaving out hubs with none of that role on all of the last seven days, that day included, since those are not functioning). Clicking `Number of Blackout Hubs` opens a hidden `Blackout Hubs` row below it that lists those hubs for each day. A `Scheduled Shifts` row gives daily scheduled shifts for the selected hubs, a `Fulfillment` row the fulfilled shifts, and a `Fulfillment %` row fulfilled over scheduled shifts (its average is total fulfilled over total scheduled for the selected dates). Clicking `Fulfillment %` opens a hidden `Hubs Above 100% Fulfillment` row below it that lists, for each day, the hubs with more shifts fulfilled than scheduled. Below that, `Adherence` and `OTIF` rows give on-time and on-time-in-full shifts, and `Adherence %` and `OTIF %` divide them by present shifts (walk-ins not included), as ProcessFlows does; each % average is over the selected dates together. Last come `Tasks Assigned`, `Tasks Assigned per Present Manpower` (tasks assigned over present shifts), `Tasks Completed` and `Tasks Completed %` (tasks completed over tasks assigned), whose averages are also over the selected dates together. Both hub lists are numbered, with an `Average` column for the selected dates before the daily values.
 
+`src/PullAttrition.py` works out attrition for the CC, MST, SG and HK roles from attendance records and writes counts per GS hub, role, month and week to `data/Attrition.csv`. ProcessFlows has no joining or exit dates, so someone counts as having left after 10 days in a row without a shift at any hub, with their last shift as the exit date (`EXIT_GAP_DAYS`, also set in `streamlit_app.py`). People are followed by email across all stores, so changing hub is not an exit. A new account with the same name, role and hub that starts within 10 days is treated as the same person, since a vendor change usually creates one. Each run reads about a year of attendance (roughly two minutes) and recalculates everything. It also writes `data/AttritionPeople.csv`, the people behind the counts with names, emails, hubs, first and last shifts and exit dates.
+
+The `Attrition` tab has a monthly and a weekly table for each role, with City and Hub filters. `Monthly Attrition %` and `Weekly Attrition %` divide the people who left by the average of active staff at the start and end of the period. `30-Day Drop-Off %` (by joining month) and `10-Day Drop-Off %` (by joining week) divide new joiners whose last shift was in their first 30 or 10 days by all new joiners; rejoiners are not included. Exits count at a person's last hub and joiners at their first. Figures that later shifts could still change show a dash.
+
 ## Setup
 
 1. Install dependencies: `python3 -m pip install -r requirements.txt`.
@@ -19,6 +23,7 @@ Requests cover at most 31 dates each and are retried on timeouts and server erro
 3. Run: `python3 src/PullStores.py`.
 4. Fetch attendance: `python3 src/PullAttendance.py`.
 5. Fetch scheduled shifts: `python3 src/PullShifts.py`.
+6. Work out attrition: `python3 src/PullAttrition.py`.
 
 To view the dashboard locally, run `streamlit run streamlit_app.py` from the repository root.
 
