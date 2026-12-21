@@ -16,7 +16,6 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from PullAttendance import (
-    FETCH_CHUNK_DAYS,
     HISTORY_MONTHS,
     L7D_DAYS,
     date_runs,
@@ -47,6 +46,8 @@ METRICS = {
 # Most recent dates re-pulled on every run even if already saved, because
 # audits (ratings) and corrections are recorded after the day itself.
 REFRESH_DAYS = 28
+# Longer requests can pass the 100 seconds ProcessFlows allows (error 524).
+FETCH_DAYS = 7
 # Roles shown in the dashboard and their ProcessFlows role IDs, in display order.
 ROLES = {"CC": 9, "MST": 23, "SG": 10, "HK": 8}
 KEY_COLUMNS = ["Store ID", "Hub Name", "City", "Role", "metric"]
@@ -73,8 +74,10 @@ def fetch_shifts(
     session: requests.Session, role_id: int, start_date: date, end_date: date
 ) -> tuple[Hubs, dict[str, Counts]]:
     """Return every GS hub's shift counts for one role, per metric, on each date in the range."""
+    # On a range's first day the API also counts tasks finished after midnight on
+    # the previous night's shifts, so ask for one more day before and ignore it.
     params = {
-        "start_date": start_date.isoformat(),
+        "start_date": (start_date - timedelta(days=1)).isoformat(),
         "end_date": end_date.isoformat(),
         "store_type_ids": STORE_TYPE_ID,
         "role_ids": role_id,
@@ -313,7 +316,7 @@ def main() -> None:
             retries = Retry(
                 total=4,
                 backoff_factor=5,
-                status_forcelist=(429, 500, 502, 503, 504),
+                status_forcelist=(429, 500, 502, 503, 504, 524),
                 allowed_methods=("GET",),
             )
             session.mount("https://", HTTPAdapter(max_retries=retries))
@@ -321,7 +324,7 @@ def main() -> None:
                 if not needed[role]:
                     print(f"{role}: up to date")
                     continue
-                runs = date_runs(needed[role], FETCH_CHUNK_DAYS)
+                runs = date_runs(needed[role], FETCH_DAYS)
                 for index, (run_start, run_end) in enumerate(runs, start=1):
                     try:
                         fresh_hubs, fresh_counts = fetch_shifts(
