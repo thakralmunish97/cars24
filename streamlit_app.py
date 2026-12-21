@@ -1415,13 +1415,7 @@ def render_attrition(attrition: pd.DataFrame, kind: str) -> None:
     attrition = attrition[
         (attrition["Start"] <= selected_dates[-1]) & (attrition["End"] >= selected_dates[0])
     ]
-    st.caption(
-        f"Shows every full {key_prefix} that the selected dates fall in. "
-        f"Attendance through {data_through:%d %b %Y}. ProcessFlows has no exit dates, so "
-        f"someone counts as having left after {EXIT_GAP_DAYS} days in a row without a shift "
-        "at any hub, and their exit date is their last shift. A dash means the figure is not "
-        "final yet, or there is nothing to divide by."
-    )
+    st.caption(f"Exit means no-show for {EXIT_GAP_DAYS} days in a row.")
     drop_off_days = DROP_OFF_DAYS[kind]
     periods_by_role = {}
     for role in SHIFT_ROLES:
