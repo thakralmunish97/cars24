@@ -1454,15 +1454,58 @@ RATING_POINTS = 40
 ROLE_WEIGHTS = {"CC": 20, "SG": 10, "HK": 15, "MST": 7.5}
 SCORE_PARTS = ["Punctuality", "Tasks", "Rating"]
 HUB_PEOPLE_COLUMNS = {
-    "Date", "Store ID", "Hub Name", "City", "Role", "Person ID", "Fulfilment",
-    "Present Shifts", "Adherence", "Tasks Assigned", "Tasks Completed", "Average Rating",
+    "Date", "Store ID", "Hub Name", "City", "Role", "Person ID", "Name", "Vendor",
+    "Scheduled Shifts", "Fulfilment", "Present Shifts", "Adherence", "OTIF",
+    "Tasks Assigned", "Tasks Completed", "Tasks Audited", "Average Rating",
 }
+PEOPLE_COUNTS = [
+    "Scheduled Shifts", "Fulfilment", "Present Shifts", "Adherence", "OTIF",
+    "Tasks Assigned", "Tasks Completed", "Tasks Audited",
+]
+
+
+@st.cache_data(show_spinner=False)
+def load_person_days(files: tuple[tuple[str, float], ...]) -> pd.DataFrame:
+    """Every month's person-level rows. The modified times reload changed files."""
+    return pd.concat([pd.read_csv(path) for path, _ in files], ignore_index=True)
+
+
+def load_people() -> pd.DataFrame | None:
+    """Every person-level row, or None after saying why there are none."""
+    files = tuple(
+        (str(path), path.stat().st_mtime)
+        for path in sorted(HUB_PEOPLE_DIR.glob("????-??.csv"))
+    )
+    if not files:
+        st.info("No person-level data yet. Run `python3 src/PullHubPeople.py` to fetch it.")
+        return None
+    try:
+        days = load_person_days(files)
+    except Exception as exc:
+        st.error(f"Could not load person-level data: {exc}")
+        return None
+    missing_columns = HUB_PEOPLE_COLUMNS.difference(days.columns)
+    if missing_columns:
+        st.error(
+            f"The HubPeople data is missing columns: {', '.join(sorted(missing_columns))}. "
+            "Run `python3 src/PullHubPeople.py` to rebuild it."
+        )
+        return None
+    return days
+
+
+def select_person_dates(days: pd.DataFrame, key_prefix: str) -> list[str] | None:
+    """Start and end date filters, the latest month to date by default."""
+    dates = sorted(days["Date"].unique())
+    return select_date_columns(
+        dates, key_prefix, date.fromisoformat(dates[-1]).replace(day=1)
+    )
 
 
 def score_people(days: pd.DataFrame) -> pd.DataFrame:
-    """Month totals with task and rating points for each person in a role at a hub.
+    """Totals, points and score for each person in a role at a hub over the given days.
 
-    Blank points are left out of the hub's average.
+    Blank points are left out of the hub's average, and leave the person's score blank.
     """
     assigned = days["Tasks Assigned"].where(days["Tasks Assigned"] > 0)
     days = days.assign(completion=days["Tasks Completed"] / assigned)
@@ -1481,13 +1524,28 @@ def score_people(days: pd.DataFrame) -> pd.DataFrame:
     )
     absent = people["attended"] == 0
     no_tasks = people["assigned"] == 0
-    # The last rule applied wins, so the strongest rule comes last.
-    tasks = people["completion"] * TASK_POINTS
-    people["task_points"] = tasks.mask(no_tasks, TASK_POINTS).mask(absent, 0)
+    # Someone with walk-ins only has no rostered shift to be on time for.
+    present = people["present"].where(people["present"] > 0)
+    people["punctuality_points"] = (PUNCTUALITY_POINTS * people["on_time"] / present).mask(
+        absent, 0
+    )
+    # Car cleaners average each day's completion; other roles use the total, as for hubs.
+    total_completion = people["completed"] / people["assigned"].where(~no_tasks)
+    completion = people["completion"].where(people["Role"] == "CC", total_completion)
+    # In each chain the last rule applied wins, so the strongest rule comes last.
+    people["task_points"] = (
+        (completion * TASK_POINTS).mask(no_tasks, TASK_POINTS).mask(absent, 0)
+    )
     rating = people["rating"].fillna(0) / 5 * RATING_POINTS
     unrated = (people["completed"] > 0) & people["rating"].isna()
     people["rating_points"] = (
-        rating.mask(no_tasks, RATING_POINTS).mask(absent, 0).mask(unrated)
+        rating.mask(no_tasks, RATING_POINTS)
+        .mask(absent, 0)
+        .mask(unrated)
+        .mask(people["Role"] == "MST", RATING_POINTS)
+    )
+    people["score"] = (
+        people["punctuality_points"] + people["task_points"] + people["rating_points"]
     )
     return people
 
@@ -1511,8 +1569,6 @@ def hub_leaderboard(days: pd.DataFrame) -> pd.DataFrame:
                 / totals["assigned"].where(totals["assigned"] > 0)
             )
         rating = hubs["rating_points"].mean()
-        if role == "MST":
-            rating = rating.fillna(0) * 0 + RATING_POINTS
         for name, part in zip(SCORE_PARTS, (punctuality, tasks, rating)):
             board[f"{role} {name}"] = part
         # A part that can't be calculated leaves the whole score blank.
@@ -1602,33 +1658,28 @@ def leaderboard_table_html(board: pd.DataFrame) -> str:
 
 
 def render_hub_leaderboard(days: pd.DataFrame) -> None:
-    """A City filter, then one row per hub ranked by month-to-date Composite Score."""
-    missing_columns = HUB_PEOPLE_COLUMNS.difference(days.columns)
-    if missing_columns:
-        st.error(
-            f"The HubPeople data is missing columns: {', '.join(sorted(missing_columns))}. "
-            "Run `python3 src/PullHubPeople.py` to rebuild it."
-        )
-        return
-    if days.empty:
-        st.info("No person-level data for this month yet.")
-        return
-    board = hub_leaderboard(days)
-    board["City"] = board["City"].fillna("").astype(str).str.strip()
+    """City and date range filters, then one row per hub ranked by Composite Score."""
+    days = days.assign(City=days["City"].fillna("").astype(str).str.strip())
     selected_cities = st.multiselect(
         "City",
-        options=sorted(city for city in board["City"].unique() if city),
+        options=sorted(city for city in days["City"].unique() if city),
         default=[],
         placeholder="All cities",
         help="Ranks stay those among all hubs.",
         key="leaderboard_city_filter",
     )
+    selected_dates = select_person_dates(days, "leaderboard")
+    if not selected_dates:
+        return
+    days = days[days["Date"].between(selected_dates[0], selected_dates[-1])]
+    board = hub_leaderboard(days)
     if selected_cities:
         board = board[board["City"].isin(selected_cities)]
-    start = date.fromisoformat(days["Date"].min())
-    end = date.fromisoformat(days["Date"].max())
+    if board.empty:
+        st.info("No hubs in the selected cities have staff on these dates.")
+        return
     st.caption(
-        f"Month to date, {start:%d %b} to {end:%d %b %Y}. Scores are out of 100: "
+        "Scores are for the selected dates, out of 100: "
         "punctuality (20), tasks (40) and rating (40). Click a score's heading to see its "
         "parts. The Composite Score covers CC, SG, HK and MST only. A dash can't be calculated and counts as 0."
     )
@@ -1641,20 +1692,13 @@ ROLE_NAMES = {
     "MST": "MST",
     "SG": "SG (Security Guard)",
 }
-PEOPLE_COUNTS = [
-    "Scheduled Shifts", "Fulfilment", "Present Shifts", "Adherence", "OTIF",
-    "Tasks Assigned", "Tasks Completed", "Tasks Audited",
-]
 
 
-@st.cache_data(show_spinner=False)
-def load_person_days(files: tuple[tuple[str, float], ...]) -> pd.DataFrame:
-    """Every month's person-level rows. The modified times reload changed files."""
-    return pd.concat([pd.read_csv(path) for path, _ in files], ignore_index=True)
+PERSON_SCORES = ["Score", "Punctuality Points", "Task Points", "Rating Points"]
 
 
 def people_performance(days: pd.DataFrame) -> pd.DataFrame:
-    """One row per person per hub over the given days, lowest Average Rating first."""
+    """One row per person per hub over one role's given days, lowest Average Rating first."""
     days = days.assign(rating_sum=days["Average Rating"] * days["Tasks Audited"])
     people = (
         days.sort_values("Date")
@@ -1681,34 +1725,26 @@ def people_performance(days: pd.DataFrame) -> pd.DataFrame:
     people["Average Rating"] = people["rating_sum"] / people["Tasks Audited"].where(
         people["Tasks Audited"] > 0
     )
+    points = score_people(days).rename(
+        columns={
+            "score": "Score",
+            "punctuality_points": "Punctuality Points",
+            "task_points": "Task Points",
+            "rating_points": "Rating Points",
+        }
+    )
+    people = people.merge(
+        points[["Store ID", "Person ID", *PERSON_SCORES]], on=["Store ID", "Person ID"]
+    )
     people["Hub Name"] = people["Hub Name"].map(short_hub_name)
     return people.sort_values(["Average Rating", "Name"], na_position="last")
 
 
 def render_people(hubs: pd.DataFrame) -> None:
     """Hub, date range and category filters, then every matching person's performance."""
-    files = tuple(
-        (str(path), path.stat().st_mtime)
-        for path in sorted(HUB_PEOPLE_DIR.glob("????-??.csv"))
-    )
-    if not files:
-        st.info("No person-level data yet. Run `python3 src/PullHubPeople.py` to fetch it.")
+    days = load_people()
+    if days is None:
         return
-    try:
-        days = load_person_days(files)
-    except Exception as exc:
-        st.error(f"Could not load person-level data: {exc}")
-        return
-    missing_columns = {
-        *HUB_PEOPLE_COLUMNS, *PEOPLE_COUNTS, "Name", "Vendor"
-    }.difference(days.columns)
-    if missing_columns:
-        st.error(
-            f"The HubPeople data is missing columns: {', '.join(sorted(missing_columns))}. "
-            "Run `python3 src/PullHubPeople.py` to rebuild it."
-        )
-        return
-
     selected_hubs = st.multiselect(
         "Hub",
         options=sorted(hubs["Hub Name"]),
@@ -1719,11 +1755,7 @@ def render_people(hubs: pd.DataFrame) -> None:
     )
     if selected_hubs:
         hubs = hubs[hubs["Hub Name"].isin(selected_hubs)]
-    dates = sorted(days["Date"].unique())
-    # Month to date by default, as in the Hub tab.
-    selected_dates = select_date_columns(
-        dates, "raw", date.fromisoformat(dates[-1]).replace(day=1)
-    )
+    selected_dates = select_person_dates(days, "raw")
     role = st.selectbox(
         "Category",
         options=list(ROLE_NAMES),
@@ -1745,13 +1777,15 @@ def render_people(hubs: pd.DataFrame) -> None:
         return
     st.caption(
         f"{len(people)} {role} staff, lowest rating first and people without a rating last. "
-        "Click a column heading to sort by it."
+        "Score is out of 100: punctuality (20), tasks (40) and rating (40). None means "
+        "a part can't be calculated. Click a column heading to sort by it."
     )
     percent = st.column_config.NumberColumn(format="%.1f%%")
     st.dataframe(
         people[
             [
-                "Name", "Hub Name", "Average Rating", "Tasks Audited", "Tasks Assigned",
+                "Name", "Hub Name", *PERSON_SCORES, "Average Rating", "Tasks Audited",
+                "Tasks Assigned",
                 "Tasks Completed", "Tasks Completion %", "Scheduled Shifts", "Fulfilment",
                 "Present Shifts", "Adherence", "Adherence %", "OTIF", "OTIF %", "Vendor",
                 "Person ID",
@@ -1759,7 +1793,10 @@ def render_people(hubs: pd.DataFrame) -> None:
         ],
         column_config={
             "Name": st.column_config.TextColumn(pinned=True),
-            "Average Rating": st.column_config.NumberColumn(format="%.2f"),
+            **{
+                column: st.column_config.NumberColumn(format="%.2f")
+                for column in (*PERSON_SCORES, "Average Rating")
+            },
             "Fulfilment": st.column_config.NumberColumn(
                 help="Shifts attended, including walk-ins"
             ),
@@ -1824,10 +1861,12 @@ with raw_tab:
                     .st-key-week_start_date label p,
                     .st-key-month_start_date label p,
                     .st-key-raw_start_date label p,
+                    .st-key-leaderboard_start_date label p,
                     .st-key-day_end_date label p,
                     .st-key-week_end_date label p,
                     .st-key-month_end_date label p,
                     .st-key-raw_end_date label p,
+                    .st-key-leaderboard_end_date label p,
                     .st-key-l7d_city_filter label p,
                     .st-key-l7d_hub_filter label p,
                     .st-key-vendor_day_city_filter label p,
@@ -1844,10 +1883,12 @@ with raw_tab:
                     .st-key-week_start_date [data-baseweb="input"],
                     .st-key-month_start_date [data-baseweb="input"],
                     .st-key-raw_start_date [data-baseweb="input"],
+                    .st-key-leaderboard_start_date [data-baseweb="input"],
                     .st-key-day_end_date [data-baseweb="input"],
                     .st-key-week_end_date [data-baseweb="input"],
                     .st-key-month_end_date [data-baseweb="input"],
                     .st-key-raw_end_date [data-baseweb="input"],
+                    .st-key-leaderboard_end_date [data-baseweb="input"],
                     .st-key-l7d_start_date [data-baseweb="input"],
                     .st-key-l7d_end_date [data-baseweb="input"],
                     .st-key-vendor_day_start_date [data-baseweb="input"],
@@ -2043,14 +2084,6 @@ for attrition_kind, attrition_tab in (("Week", week_tab), ("Month", month_tab)):
                 render_attrition(attrition_counts, attrition_kind)
 
 with hub_tab:
-    # One file per month; the leaderboard covers the latest.
-    people_paths = sorted(HUB_PEOPLE_DIR.glob("????-??.csv"))
-    if not people_paths:
-        st.info("No person-level data yet. Run `python3 src/PullHubPeople.py` to fetch it.")
-    else:
-        try:
-            person_days = pd.read_csv(people_paths[-1])
-        except Exception as exc:
-            st.error(f"Could not load person-level data: {exc}")
-        else:
-            render_hub_leaderboard(person_days)
+    person_days = load_people()
+    if person_days is not None:
+        render_hub_leaderboard(person_days)
