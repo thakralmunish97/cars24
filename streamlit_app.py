@@ -16,6 +16,7 @@ ATTENDANCE_CSV_PATH = DATA_DIR / "AttendanceMetrics.csv"
 VENDORS_CSV_PATH = DATA_DIR / "fixed" / "Vendors.csv"
 SHIFTS_CSV_PATH = DATA_DIR / "ScheduledShifts.csv"
 ATTRITION_CSV_PATH = DATA_DIR / "Attrition.csv"
+LEADERBOARD_CSV_PATH = DATA_DIR / "HubLeaderboard.csv"
 ACCENT_BLUE = "#1976D2"
 RED_CMAP = LinearSegmentedColormap.from_list(
     "attendance_reds", ["#C62828", "#FDE0DD"]
@@ -1445,15 +1446,72 @@ def render_attrition(attrition: pd.DataFrame, kind: str) -> None:
     )
 
 
+HUB_SCORES = [
+    "Composite Score",
+    "CC Score",
+    "CC Punctuality",
+    "CC Tasks",
+    "CC Rating",
+    "SG Score",
+    "HK Score",
+    "MST Score",
+    "YM Score",
+    "HH Score",
+    "Delivery Adherence",
+]
+
+
+def render_hub_leaderboard(board: pd.DataFrame) -> None:
+    """A City filter, then one row per hub ranked by month-to-date Composite Score."""
+    missing_columns = {"Rank", "Hub Name", "City", "Start", "End", *HUB_SCORES}.difference(
+        board.columns
+    )
+    if missing_columns:
+        st.error(
+            f"HubLeaderboard.csv is missing columns: {', '.join(sorted(missing_columns))}. "
+            "Run `python3 src/HubLeaderboard.py` to rebuild it."
+        )
+        return
+    if board.empty:
+        st.info("No hubs have been scored yet.")
+        return
+    board = board.assign(City=board["City"].fillna("").astype(str).str.strip())
+    selected_cities = st.multiselect(
+        "City",
+        options=sorted(city for city in board["City"].unique() if city),
+        default=[],
+        placeholder="All cities",
+        help="Ranks stay those among all hubs.",
+        key="leaderboard_city_filter",
+    )
+    start = date.fromisoformat(str(board["Start"].iloc[0]))
+    end = date.fromisoformat(str(board["End"].iloc[0]))
+    if selected_cities:
+        board = board[board["City"].isin(selected_cities)]
+    st.caption(
+        f"Month to date, {start:%d %b} to {end:%d %b %Y}. Scores are out of 100. "
+        "CC Score adds punctuality (20), tasks (40) and rating (40). "
+        "A dash can't be calculated and counts as 0 in the Composite Score."
+    )
+    table = board.sort_values(["Rank", "Hub Name"])[["Rank", "Hub Name", "City", *HUB_SCORES]]
+    st.dataframe(
+        table.style.format({score: "{:.2f}" for score in HUB_SCORES}, na_rep="-"),
+        hide_index=True,
+        height=36 * (len(table) + 1),
+        width="stretch",
+    )
+
+
 (
     raw_tab,
     daily_total_tab,
     week_tab,
     month_tab,
+    hub_tab,
     day_vendor_tab,
     day_tab,
     vendor_day_tab,
-) = st.tabs(["Raw", "Day", "Week", "Month", "Day x Vendor", "Hub x Day", "Hub x Vendor"])
+) = st.tabs(["Raw", "Day", "Week", "Month", "Hub", "Day x Vendor", "Hub x Day", "Hub x Vendor"])
 
 with raw_tab:
     if not CSV_PATH.exists():
@@ -1688,3 +1746,14 @@ for attrition_kind, attrition_tab in (("Week", week_tab), ("Month", month_tab)):
                 st.error(f"Could not load attrition data: {exc}")
             else:
                 render_attrition(attrition_counts, attrition_kind)
+
+with hub_tab:
+    if not LEADERBOARD_CSV_PATH.exists():
+        st.info("No HubLeaderboard.csv yet. Run `python3 src/HubLeaderboard.py` to create it.")
+    else:
+        try:
+            leaderboard = pd.read_csv(LEADERBOARD_CSV_PATH)
+        except Exception as exc:
+            st.error(f"Could not load the hub leaderboard: {exc}")
+        else:
+            render_hub_leaderboard(leaderboard)
