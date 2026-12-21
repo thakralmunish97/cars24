@@ -1635,6 +1635,147 @@ def render_hub_leaderboard(days: pd.DataFrame) -> None:
     st.html(leaderboard_table_html(board))
 
 
+ROLE_NAMES = {
+    "CC": "CC (Car Cleaner)",
+    "HK": "HK (House Keeping)",
+    "MST": "MST",
+    "SG": "SG (Security Guard)",
+}
+PEOPLE_COUNTS = [
+    "Scheduled Shifts", "Fulfilment", "Present Shifts", "Adherence", "OTIF",
+    "Tasks Assigned", "Tasks Completed", "Tasks Audited",
+]
+
+
+@st.cache_data(show_spinner=False)
+def load_person_days(files: tuple[tuple[str, float], ...]) -> pd.DataFrame:
+    """Every month's person-level rows. The modified times reload changed files."""
+    return pd.concat([pd.read_csv(path) for path, _ in files], ignore_index=True)
+
+
+def people_performance(days: pd.DataFrame) -> pd.DataFrame:
+    """One row per person per hub over the given days, lowest Average Rating first."""
+    days = days.assign(rating_sum=days["Average Rating"] * days["Tasks Audited"])
+    people = (
+        days.sort_values("Date")
+        .groupby(["Store ID", "Person ID"])
+        .agg(
+            {
+                "Name": "last",
+                "Hub Name": "last",
+                "Vendor": "last",
+                **{column: "sum" for column in PEOPLE_COUNTS},
+                "rating_sum": "sum",
+            }
+        )
+        .reset_index()
+    )
+
+    def share(part: str, whole: str) -> pd.Series:
+        return 100 * people[part] / people[whole].where(people[whole] > 0)
+
+    people["Adherence %"] = share("Adherence", "Present Shifts")
+    people["OTIF %"] = share("OTIF", "Present Shifts")
+    people["Tasks Completion %"] = share("Tasks Completed", "Tasks Assigned")
+    # Over every rating given, so days with more audits weigh more.
+    people["Average Rating"] = people["rating_sum"] / people["Tasks Audited"].where(
+        people["Tasks Audited"] > 0
+    )
+    people["Hub Name"] = people["Hub Name"].map(short_hub_name)
+    return people.sort_values(["Average Rating", "Name"], na_position="last")
+
+
+def render_people(hubs: pd.DataFrame) -> None:
+    """Hub, date range and category filters, then every matching person's performance."""
+    files = tuple(
+        (str(path), path.stat().st_mtime)
+        for path in sorted(HUB_PEOPLE_DIR.glob("????-??.csv"))
+    )
+    if not files:
+        st.info("No person-level data yet. Run `python3 src/PullHubPeople.py` to fetch it.")
+        return
+    try:
+        days = load_person_days(files)
+    except Exception as exc:
+        st.error(f"Could not load person-level data: {exc}")
+        return
+    missing_columns = {
+        *HUB_PEOPLE_COLUMNS, *PEOPLE_COUNTS, "Name", "Vendor"
+    }.difference(days.columns)
+    if missing_columns:
+        st.error(
+            f"The HubPeople data is missing columns: {', '.join(sorted(missing_columns))}. "
+            "Run `python3 src/PullHubPeople.py` to rebuild it."
+        )
+        return
+
+    selected_hubs = st.multiselect(
+        "Hub",
+        options=sorted(hubs["Hub Name"]),
+        default=[],
+        placeholder="All hubs",
+        help="Select one or more hubs. Clear the selection to show all hubs in the selected cities.",
+        key="raw_hub_filter",
+    )
+    if selected_hubs:
+        hubs = hubs[hubs["Hub Name"].isin(selected_hubs)]
+    dates = sorted(days["Date"].unique())
+    # Month to date by default, as in the Hub tab.
+    selected_dates = select_date_columns(
+        dates, "raw", date.fromisoformat(dates[-1]).replace(day=1)
+    )
+    role = st.selectbox(
+        "Category",
+        options=list(ROLE_NAMES),
+        format_func=ROLE_NAMES.get,
+        key="raw_category",
+    )
+    if not selected_dates:
+        return
+    people = people_performance(
+        days[
+            days["Store ID"].isin(hubs["Store ID"])
+            & (days["Role"] == role)
+            & days["Date"].between(selected_dates[0], selected_dates[-1])
+        ]
+    )
+    st.subheader("People")
+    if people.empty:
+        st.info(f"No {role} staff at the selected hubs on these dates.")
+        return
+    st.caption(
+        f"{len(people)} {role} staff, lowest rating first and people without a rating last. "
+        "Click a column heading to sort by it."
+    )
+    percent = st.column_config.NumberColumn(format="%.1f%%")
+    st.dataframe(
+        people[
+            [
+                "Name", "Hub Name", "Average Rating", "Tasks Audited", "Tasks Assigned",
+                "Tasks Completed", "Tasks Completion %", "Scheduled Shifts", "Fulfilment",
+                "Present Shifts", "Adherence", "Adherence %", "OTIF", "OTIF %", "Vendor",
+                "Person ID",
+            ]
+        ],
+        column_config={
+            "Name": st.column_config.TextColumn(pinned=True),
+            "Average Rating": st.column_config.NumberColumn(format="%.2f"),
+            "Fulfilment": st.column_config.NumberColumn(
+                help="Shifts attended, including walk-ins"
+            ),
+            "Present Shifts": st.column_config.NumberColumn(
+                help="Rostered shifts attended. Adherence % and OTIF % are out of these."
+            ),
+            "Adherence %": percent,
+            "OTIF %": percent,
+            "Tasks Completion %": percent,
+            "Person ID": st.column_config.NumberColumn(format="%d"),
+        },
+        hide_index=True,
+        width="stretch",
+    )
+
+
 (
     raw_tab,
     daily_total_tab,
@@ -1673,15 +1814,20 @@ with raw_tab:
                     .st-key-day_city_filter label p,
                     .st-key-week_city_filter label p,
                     .st-key-month_city_filter label p,
+                    .st-key-leaderboard_city_filter label p,
                     .st-key-day_hub_filter label p,
                     .st-key-week_hub_filter label p,
                     .st-key-month_hub_filter label p,
+                    .st-key-raw_hub_filter label p,
+                    .st-key-raw_category label p,
                     .st-key-day_start_date label p,
                     .st-key-week_start_date label p,
                     .st-key-month_start_date label p,
+                    .st-key-raw_start_date label p,
                     .st-key-day_end_date label p,
                     .st-key-week_end_date label p,
                     .st-key-month_end_date label p,
+                    .st-key-raw_end_date label p,
                     .st-key-l7d_city_filter label p,
                     .st-key-l7d_hub_filter label p,
                     .st-key-vendor_day_city_filter label p,
@@ -1697,9 +1843,11 @@ with raw_tab:
                     .st-key-day_start_date [data-baseweb="input"],
                     .st-key-week_start_date [data-baseweb="input"],
                     .st-key-month_start_date [data-baseweb="input"],
+                    .st-key-raw_start_date [data-baseweb="input"],
                     .st-key-day_end_date [data-baseweb="input"],
                     .st-key-week_end_date [data-baseweb="input"],
                     .st-key-month_end_date [data-baseweb="input"],
+                    .st-key-raw_end_date [data-baseweb="input"],
                     .st-key-l7d_start_date [data-baseweb="input"],
                     .st-key-l7d_end_date [data-baseweb="input"],
                     .st-key-vendor_day_start_date [data-baseweb="input"],
@@ -1712,9 +1860,12 @@ with raw_tab:
                     .st-key-day_city_filter [data-baseweb="select"] > div,
                     .st-key-week_city_filter [data-baseweb="select"] > div,
                     .st-key-month_city_filter [data-baseweb="select"] > div,
+                    .st-key-leaderboard_city_filter [data-baseweb="select"] > div,
                     .st-key-day_hub_filter [data-baseweb="select"] > div,
                     .st-key-week_hub_filter [data-baseweb="select"] > div,
                     .st-key-month_hub_filter [data-baseweb="select"] > div,
+                    .st-key-raw_hub_filter [data-baseweb="select"] > div,
+                    .st-key-raw_category [data-baseweb="select"] > div,
                     .st-key-l7d_city_filter [data-baseweb="select"] > div,
                     .st-key-l7d_hub_filter [data-baseweb="select"] > div,
                     .st-key-vendor_day_city_filter [data-baseweb="select"] > div,
@@ -1727,9 +1878,12 @@ with raw_tab:
                     .st-key-day_city_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-week_city_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-month_city_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-leaderboard_city_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-day_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-week_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-month_hub_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-raw_hub_filter [data-baseweb="select"]:focus-within > div,
+                    .st-key-raw_category [data-baseweb="select"]:focus-within > div,
                     .st-key-l7d_city_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-l7d_hub_filter [data-baseweb="select"]:focus-within > div,
                     .st-key-vendor_day_city_filter [data-baseweb="select"]:focus-within > div,
@@ -1743,9 +1897,12 @@ with raw_tab:
                     .st-key-day_city_filter [data-baseweb="tag"],
                     .st-key-week_city_filter [data-baseweb="tag"],
                     .st-key-month_city_filter [data-baseweb="tag"],
+                    .st-key-leaderboard_city_filter [data-baseweb="tag"],
                     .st-key-day_hub_filter [data-baseweb="tag"],
                     .st-key-week_hub_filter [data-baseweb="tag"],
                     .st-key-month_hub_filter [data-baseweb="tag"],
+                    .st-key-raw_hub_filter [data-baseweb="tag"],
+                    .st-key-raw_category [data-baseweb="tag"],
                     .st-key-l7d_city_filter [data-baseweb="tag"],
                     .st-key-l7d_hub_filter [data-baseweb="tag"],
                     .st-key-vendor_day_city_filter [data-baseweb="tag"],
@@ -1758,9 +1915,12 @@ with raw_tab:
                     .st-key-day_city_filter [data-baseweb="tag"] *,
                     .st-key-week_city_filter [data-baseweb="tag"] *,
                     .st-key-month_city_filter [data-baseweb="tag"] *,
+                    .st-key-leaderboard_city_filter [data-baseweb="tag"] *,
                     .st-key-day_hub_filter [data-baseweb="tag"] *,
                     .st-key-week_hub_filter [data-baseweb="tag"] *,
                     .st-key-month_hub_filter [data-baseweb="tag"] *,
+                    .st-key-raw_hub_filter [data-baseweb="tag"] *,
+                    .st-key-raw_category [data-baseweb="tag"] *,
                     .st-key-l7d_city_filter [data-baseweb="tag"] *,
                     .st-key-l7d_hub_filter [data-baseweb="tag"] *,
                     .st-key-vendor_day_city_filter [data-baseweb="tag"] *,
@@ -1777,6 +1937,8 @@ with raw_tab:
                     placeholder="All cities",
                     help="Select one or more cities to filter the hubs. Clear the selection to show all hubs.",
                     key="city_filter",
+                    on_change=clear_dependent_filter,
+                    args=("raw_hub_filter",),
                 )
                 visible_hubs = (
                     hubs
@@ -1784,9 +1946,9 @@ with raw_tab:
                     else hubs[hubs["City"].isin(selected_cities)]
                 )
                 visible_hubs = visible_hubs[["City", "Hub Name", "Store ID"]]
-                st.subheader("GS Hubs")
-                st.caption(f"{len(visible_hubs)} of {len(hubs)} GS hubs")
-                st.dataframe(visible_hubs, hide_index=True, use_container_width=True)
+                render_people(visible_hubs)
+                with st.expander(f"GS Hubs ({len(visible_hubs)} of {len(hubs)})"):
+                    st.dataframe(visible_hubs, hide_index=True, use_container_width=True)
 
 def load_city_by_hub() -> dict[str, str]:
     city_hubs = pd.read_csv(CSV_PATH, usecols=["Hub Name", "City"])
