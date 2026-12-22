@@ -910,8 +910,8 @@ SHIFT_TABLE_CSS = """
     border-right: 1px solid rgba(49, 51, 63, 0.1); }
 .shift-table th:last-child, .shift-table td:last-child { border-right: none; }
 .shift-table tr:last-child td { border-bottom: none; }
-.shift-table th { font-weight: 400; color: rgba(49, 51, 63, 0.6);
-    background: rgba(240, 242, 246, 0.6); text-align: right; }
+.shift-table th { font-weight: 400; color: #FFFFFF;
+    background: #1976D2; text-align: right; }
 .shift-table th:first-child, .shift-table td:first-child { text-align: left; }
 .shift-table td { text-align: right; }
 .shift-table tr.hub-list { display: none; }

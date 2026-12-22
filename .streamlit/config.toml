@@ -1,2 +1,5 @@
 [theme]
 primaryColor = "#1976D2"
+# Table header rows (st.dataframe), matching the HTML tables' headers.
+dataframeHeaderBackgroundColor = "#1976D2"
+dataframeHeaderTextColor = "#FFFFFF"
