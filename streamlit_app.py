@@ -873,23 +873,24 @@ def render_scheduled_shifts(
             for column in shift_dates
         ]
         st.subheader(role)
-        st.html(
-            shift_table_html(
-                date_labels,
-                blackout_hubs.to_numpy(dtype=float),
-                [blackout_names[column] for column in shift_dates],
-                daily_sums.to_numpy(dtype=float),
-                fulfilled.to_numpy(dtype=float),
-                over_names,
-                present,
-                on_time,
-                otif,
-                tasks_assigned,
-                tasks_completed,
-                ratings_count,
-                rating_sum,
-                role,
-            )
+        table, column_config = shift_table(
+            shift_dates,
+            blackout_hubs.to_numpy(dtype=float),
+            [blackout_names[column] for column in shift_dates],
+            daily_sums.to_numpy(dtype=float),
+            fulfilled.to_numpy(dtype=float),
+            over_names,
+            present,
+            on_time,
+            otif,
+            tasks_assigned,
+            tasks_completed,
+            ratings_count,
+            rating_sum,
+            role,
+        )
+        st.dataframe(
+            table, hide_index=True, width="stretch", column_config=column_config
         )
 
 
@@ -933,8 +934,8 @@ SHIFT_TABLE_CSS = """
 """
 
 
-def shift_table_html(
-    date_labels: list[str],
+def shift_table(
+    shift_dates: list[str],
     blackout_counts,
     blackout_names: list[list[str]],
     scheduled,
@@ -948,170 +949,147 @@ def shift_table_html(
     ratings_count,
     rating_sum,
     role: str,
-) -> str:
-    """HTML table: blackout hubs, scheduled shifts, fulfillment, adherence, OTIF, tasks and audits.
+):
+    """One row per day, with the metrics grouped as columns, then an Average row.
 
-    Number of Blackout Hubs expands to the blackout hubs for each day, and
-    Fulfillment % expands to the hubs above 100% fulfillment.
-
-    A plain HTML table, because st.dataframe cannot hide a row behind an
-    expand control. The expand control is a hidden checkbox, so it needs no
-    JavaScript; it closes again whenever the page reruns.
+    Returns a styled table for st.dataframe and its column settings. Every
+    column holds one kind of number, so clicking a header sorts the days by it.
+    Blackout hubs and hubs above 100% fulfillment are lists shown in each row.
     """
-    average_help = html.escape(
-        "Daily average over the selected dates. Blackout hubs are selected hubs "
-        f"with no {role} shifts scheduled that day; hubs with none in the last "
-        f"{BLACKOUT_LOOKBACK_DAYS} days are not functioning and are left out. "
-        "Each % here is the total over the selected dates: fulfilled over "
-        "scheduled shifts, on-time or OTIF over present shifts, and tasks "
-        "completed over tasks assigned, and tasks audited over tasks completed. "
-        "Tasks per present manpower is total tasks assigned over total present "
-        "shifts, and Average Rating is over every rating given.",
-        quote=True,
-    )
+    columns = {
+        "Number of Blackout Hubs": blackout_counts,
+        "Scheduled Shifts": scheduled,
+        "Fulfillment": fulfilled,
+        "Adherence": on_time,
+        "OTIF": otif,
+        "Tasks Assigned": tasks_assigned,
+        "Tasks Completed": tasks_completed,
+        "Number of Tasks Audited": ratings_count,
+    }
+    # Each share is a pair of (numerator, denominator); a day with nothing to
+    # divide by is left empty. The Average row is total over total.
+    shares = {
+        "Fulfillment %": (fulfilled, scheduled),
+        "Adherence %": (on_time, present),
+        "OTIF %": (otif, present),
+        "Tasks Assigned per Present Manpower": (tasks_assigned, present),
+        "Tasks Completed %": (tasks_completed, tasks_assigned),
+        "Average Rating": (rating_sum, ratings_count),
+        "Audit %": (ratings_count, tasks_completed),
+    }
 
-    def number_cells(values) -> str:
-        average = float(values.mean()) if len(values) else 0.0
-        return f"<td>{average:.1f}</td>" + "".join(
-            f"<td>{value:.0f}</td>" for value in values
+    def share(top: float, bottom: float) -> float:
+        return top / bottom if bottom else float("nan")
+
+    rows = []
+    for index, column in enumerate(shift_dates):
+        row = {"Date": f"{column} ({date.fromisoformat(column):%a})"}
+        row.update({name: float(values[index]) for name, values in columns.items()})
+        row.update(
+            {
+                name: share(float(tops[index]), float(bottoms[index]))
+                for name, (tops, bottoms) in shares.items()
+            }
         )
-
-    header = (
-        "<tr><th>Scheduled Shifts</th>"
-        f'<th title="{average_help}">Average</th>'
-        + "".join(f"<th>{html.escape(label)}</th>" for label in date_labels)
-        + "</tr>"
+        row["Blackout Hubs"] = list(blackout_names[index])
+        row["Hubs Above 100% Fulfillment"] = [
+            f"{name} ({count})" for name, count in over_names[index]
+        ]
+        rows.append(row)
+    average = {"Date": "Average"}
+    average.update(
+        {name: float(values.mean()) if len(values) else 0.0 for name, values in columns.items()}
     )
-    def numbered_list(items: list[str]) -> str:
-        if not items:
-            return "None"
-        return "<ol>" + "".join(f"<li>{item}</li>" for item in items) + "</ol>"
-
-    blackout_row = (
-        '<tr class="blackout-toggle"><td>'
-        '<label title="Show or hide the blackout hubs for each day">'
-        '<input type="checkbox">Number of Blackout Hubs</label></td>'
-        + number_cells(blackout_counts)
-        + "</tr>"
+    average.update(
+        {
+            name: share(float(sum(tops)), float(sum(bottoms)))
+            for name, (tops, bottoms) in shares.items()
+        }
     )
-    list_row = (
-        '<tr class="hub-list blackout-list"><td>Blackout Hubs</td><td></td>'
-        + "".join(
-            "<td>" + numbered_list([html.escape(name) for name in names]) + "</td>"
-            for names in blackout_names
-        )
-        + "</tr>"
-    )
-    scheduled_row = "<tr><td>Scheduled Shifts</td>" + number_cells(scheduled) + "</tr>"
-    fulfillment_row = "<tr><td>Fulfillment</td>" + number_cells(fulfilled) + "</tr>"
-    over_row = (
-        '<tr class="hub-list over-list"><td>Hubs Above 100% Fulfillment</td><td></td>'
-        + "".join(
-            "<td>"
-            + numbered_list(
-                [
-                    f"{html.escape(name)} "
-                    f'<span class="hub-count">({html.escape(count)})</span>'
-                    for name, count in hubs
-                ]
-            )
-            + "</td>"
-            for hubs in over_names
-        )
-        + "</tr>"
+    average["Blackout Hubs"] = []
+    average["Hubs Above 100% Fulfillment"] = []
+    rows.append(average)
+
+    groups = [
+        ("Day", ["Date"]),
+        ("Blackout", ["Number of Blackout Hubs", "Blackout Hubs"]),
+        (
+            "Shifts",
+            ["Scheduled Shifts", "Fulfillment", "Fulfillment %", "Hubs Above 100% Fulfillment"],
+        ),
+        ("Adherence and OTIF", ["Adherence", "Adherence %", "OTIF", "OTIF %"]),
+        (
+            "Tasks",
+            [
+                "Tasks Assigned",
+                "Tasks Assigned per Present Manpower",
+                "Tasks Completed",
+                "Tasks Completed %",
+            ],
+        ),
+        ("Audit", ["Average Rating", "Number of Tasks Audited", "Audit %"]),
+    ]
+    frame = pd.DataFrame(rows)
+    order = [(group, name) for group, names in groups for name in names]
+    frame = frame[[name for _, name in order]]
+    frame.columns = pd.MultiIndex.from_tuples(order)
+    average_index = frame.index[-1]
+
+    count_columns = [(group, name) for group, name in order if name in columns]
+    formats = {("Day", "Date"): str}
+    for group, name in order:
+        if name in columns:
+            formats[(group, name)] = "{:.0f}"
+        elif name == "Tasks Assigned per Present Manpower":
+            formats[(group, name)] = "{:.1f}"
+        elif name == "Average Rating":
+            formats[(group, name)] = "{:.2f}"
+        elif name in shares:
+            formats[(group, name)] = "{:.1%}"
+
+    def highlight_average(row: pd.Series) -> list[str]:
+        style = "background-color: #E3F2FD; color: #0D47A1"
+        return [style if row.name == average_index else "" for _ in row]
+
+    # Days are whole numbers; the Average row's counts have one decimal.
+    styled = (
+        frame.style.apply(highlight_average, axis=1)
+        .format(formats)
+        .format("{:.1f}", subset=pd.IndexSlice[[average_index], count_columns])
     )
 
-    def percentage(numerator: float, denominator: float) -> str:
-        return f"{numerator / denominator:.1%}" if denominator else "&ndash;"
-
-    def percentage_cells(numerators, denominators) -> str:
-        """Total over the selected dates first, then each day."""
-        total = percentage(float(sum(numerators)), float(sum(denominators)))
-        return f"<td>{total}</td>" + "".join(
-            f"<td>{percentage(float(top), float(bottom))}</td>"
-            for top, bottom in zip(numerators, denominators)
-        )
-
-    # Fulfillment % is fulfilled shifts over scheduled shifts. The average is
-    # over all selected dates together, so busy days weigh more.
-    fulfillment_pct_row = (
-        '<tr class="over-toggle"><td>'
-        '<label title="Fulfilled shifts divided by scheduled shifts. Click to show or '
-        'hide the hubs above 100% fulfillment for each day.">'
-        '<input type="checkbox">Fulfillment %</label></td>'
-        + percentage_cells(fulfilled, scheduled)
-        + "</tr>"
-    )
     present_help = "of present shifts (walk-ins not included), as in ProcessFlows"
-    adherence_rows = (
-        '<tr><td title="Shifts that started on time">Adherence</td>'
-        + number_cells(on_time)
-        + "</tr>"
-        f'<tr><td title="On-time shifts as a share {present_help}">Adherence %</td>'
-        + percentage_cells(on_time, present)
-        + "</tr>"
-        '<tr><td title="Shifts that were on time and in full">OTIF</td>'
-        + number_cells(otif)
-        + "</tr>"
-        f'<tr><td title="OTIF shifts as a share {present_help}">OTIF %</td>'
-        + percentage_cells(otif, present)
-        + "</tr>"
-    )
-    def ratio_cells(numerators, denominators, decimals: int = 1) -> str:
-        """Total over the selected dates first, then each day."""
-
-        def ratio(top: float, bottom: float) -> str:
-            return f"{top / bottom:.{decimals}f}" if bottom else "&ndash;"
-
-        total = ratio(float(sum(numerators)), float(sum(denominators)))
-        return f"<td>{total}</td>" + "".join(
-            f"<td>{ratio(float(top), float(bottom))}</td>"
-            for top, bottom in zip(numerators, denominators)
+    help_text = {
+        "Date": "The Average row is the daily average over the selected dates; "
+        "each % and ratio in it is total over total, so busy days weigh more.",
+        "Number of Blackout Hubs": f"Selected hubs with no {role} shifts scheduled that "
+        f"day; hubs with none in the last {BLACKOUT_LOOKBACK_DAYS} days are not "
+        "functioning and are left out.",
+        "Blackout Hubs": "The blackout hubs for each day.",
+        "Fulfillment %": "Fulfilled shifts divided by scheduled shifts.",
+        "Hubs Above 100% Fulfillment": "Hubs with more shifts fulfilled than "
+        "scheduled that day (fulfilled of scheduled).",
+        "Adherence": "Shifts that started on time.",
+        "Adherence %": f"On-time shifts as a share {present_help}.",
+        "OTIF": "Shifts that were on time and in full.",
+        "OTIF %": f"OTIF shifts as a share {present_help}.",
+        "Tasks Assigned per Present Manpower": "Tasks assigned divided by present "
+        "shifts (walk-ins not included).",
+        "Tasks Completed %": "Tasks completed divided by tasks assigned.",
+        "Average Rating": "Average rating over every audited task.",
+        "Number of Tasks Audited": "Tasks that got a rating.",
+        "Audit %": "Tasks audited divided by tasks completed.",
+    }
+    # Column settings are keyed by the lower header, so each name is unique.
+    column_config = {
+        name: (
+            st.column_config.ListColumn(name, help=text, width="medium")
+            if name in ("Blackout Hubs", "Hubs Above 100% Fulfillment")
+            else st.column_config.Column(name, help=text)
         )
-
-    task_rows = (
-        "<tr><td>Tasks Assigned</td>"
-        + number_cells(tasks_assigned)
-        + "</tr>"
-        '<tr><td title="Tasks assigned divided by present shifts (walk-ins not '
-        'included)">Tasks Assigned per Present Manpower</td>'
-        + ratio_cells(tasks_assigned, present)
-        + "</tr>"
-        "<tr><td>Tasks Completed</td>"
-        + number_cells(tasks_completed)
-        + "</tr>"
-        '<tr><td title="Tasks completed divided by tasks assigned">Tasks Completed %</td>'
-        + percentage_cells(tasks_completed, tasks_assigned)
-        + "</tr>"
-    )
-    # Average Rating weighs each hub by how many ratings it got, so it is the
-    # average over every rating given, not an average of hub averages.
-    audit_rows = (
-        '<tr><td title="Average rating over every audited task">Average Rating</td>'
-        + ratio_cells(rating_sum, ratings_count, decimals=2)
-        + "</tr>"
-        '<tr><td title="Tasks that got a rating">Number of Tasks Audited</td>'
-        + number_cells(ratings_count)
-        + "</tr>"
-        '<tr><td title="Tasks audited divided by tasks completed">Audit %</td>'
-        + percentage_cells(ratings_count, tasks_completed)
-        + "</tr>"
-    )
-    return (
-        SHIFT_TABLE_CSS
-        + '<div class="shift-table-wrap"><table class="shift-table">'
-        + header
-        + blackout_row
-        + list_row
-        + scheduled_row
-        + fulfillment_row
-        + fulfillment_pct_row
-        + over_row
-        + adherence_rows
-        + task_rows
-        + audit_rows
-        + "</table></div>"
-    )
+        for name, text in help_text.items()
+    }
+    return styled, column_config
 
 
 st.set_page_config(page_title="Cars24 Dashboard", layout="wide")
