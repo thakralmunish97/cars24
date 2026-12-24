@@ -33,6 +33,9 @@ HISTORY_MONTHS = 6
 L7D_DAYS = 7
 # Longest date range asked for in one API request; long ranges time out.
 FETCH_CHUNK_DAYS = 31
+# Most recent dates re-pulled on every run even if already saved, because
+# attendance is still corrected for a while after the day.
+REFRESH_DAYS = 28
 
 # Daily distinct car cleaner counts: store ID -> day -> vendor (or TOTAL) -> count.
 DayCounts = dict[str, dict[date, dict[str, int]]]
@@ -431,9 +434,9 @@ def main() -> None:
     parser.add_argument(
         "--refresh-days",
         type=int,
-        default=0,
+        default=REFRESH_DAYS,
         help="Also re-pull this many most recent dates even if already saved "
-        "(default: 0).",
+        f"(default: {REFRESH_DAYS}; 0 pulls only missing dates).",
     )
     parser.add_argument(
         "--full-refresh",
