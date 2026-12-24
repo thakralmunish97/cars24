@@ -1255,6 +1255,106 @@ def render_attrition_chart(
     )
 
 
+def month_task_completion(
+    shifts: pd.DataFrame | None, store_ids: set[str], months: list[tuple[str, str]]
+) -> pd.DataFrame:
+    """Car cleaner tasks completed over tasks assigned, per month, for the given hubs.
+
+    Each month is total over total, so busy days and hubs weigh more. Months
+    the shift data only partly covers (the current one, or one before its
+    six-month window) count the days that it has.
+    """
+    columns = ["Start", "Axis", "Month", "Share", "Completed", "Assigned", "Days"]
+    if shifts is None or not {"Store ID", "Role", "metric"}.issubset(shifts.columns):
+        return pd.DataFrame(columns=columns)
+    cc = shifts[
+        (shifts["Role"].fillna("").astype(str).str.strip().str.upper() == "CC")
+        & shifts["Store ID"].astype(str).str.strip().isin(store_ids)
+    ]
+    metric = cc["metric"].fillna("").astype(str).str.strip().str.upper()
+    date_columns = sorted(column for column in shifts.columns if is_date_column(column))
+    rows = []
+    for start_text, end_text in months:
+        days = [column for column in date_columns if start_text <= column <= end_text]
+        if not days:
+            continue
+        assigned, completed = (
+            float(
+                cc.loc[metric == name, days].apply(pd.to_numeric, errors="coerce").fillna(0).to_numpy().sum()
+            )
+            for name in ("TASKS_ASSIGNED", "TASKS_COMPLETED")
+        )
+        if not assigned:
+            continue
+        start, end = date.fromisoformat(start_text), date.fromisoformat(end_text)
+        month_days = (end - start).days + 1
+        rows.append(
+            {
+                "Start": start_text,
+                "Axis": f"{start:%b %Y}",
+                "Month": f"{start:%B %Y}",
+                "Share": completed / assigned,
+                "Completed": completed,
+                "Assigned": assigned,
+                "Days": f"{len(days)} of {month_days}",
+            }
+        )
+    return pd.DataFrame(rows, columns=columns)
+
+
+def render_task_completion_chart(data: pd.DataFrame) -> None:
+    """Line chart of car cleaner tasks completed % by month."""
+    title = "Car Cleaner Tasks Completed %"
+    st.markdown(f"**{title}**")
+    if data.empty:
+        st.info("No car cleaner tasks were assigned in the selected months.")
+        return
+    axis_style = {
+        "labelColor": MUTED_TEXT_COLOR,
+        "titleColor": MUTED_TEXT_COLOR,
+        "domainColor": "#D0D5DB",
+        "tickColor": "#D0D5DB",
+        "gridColor": "#EEF0F2",
+    }
+    order = data.sort_values("Start")["Axis"].tolist()
+    base = alt.Chart(data).encode(
+        x=alt.X(
+            "Axis:N",
+            sort=order,
+            title=None,
+            scale=alt.Scale(type="point", padding=0.3),
+            axis=alt.Axis(labelAngle=0, labelOverlap=True, grid=False, **axis_style),
+        ),
+        y=alt.Y(
+            "Share:Q",
+            title=None,
+            scale=alt.Scale(zero=False, padding=12),
+            axis=alt.Axis(format=".0%", tickCount=5, **axis_style),
+        ),
+    )
+    lines = base.mark_line(
+        color=ROLE_COLORS["CC"], strokeWidth=2, strokeCap="round", strokeJoin="round"
+    )
+    points = base.mark_point(
+        filled=True, size=64, color=ROLE_COLORS["CC"], stroke="white", strokeWidth=1.5, opacity=1
+    )
+    hit_targets = base.mark_point(size=400, opacity=0, filled=True).encode(
+        tooltip=[
+            alt.Tooltip("Month:N"),
+            alt.Tooltip("Share:Q", title="Tasks completed %", format=".1%"),
+            alt.Tooltip("Completed:Q", title="Tasks completed", format=",.0f"),
+            alt.Tooltip("Assigned:Q", title="Tasks assigned", format=",.0f"),
+            alt.Tooltip("Days:N", title="Days with data"),
+        ]
+    )
+    st.altair_chart(
+        alt.layer(lines, points, hit_targets)
+        .properties(height=300)
+        .configure_view(strokeWidth=0),
+        use_container_width=True,
+    )
+
+
 def attrition_table_html(
     periods: pd.DataFrame, kind: str, drop_off_days: int, data_through: date
 ) -> str:
@@ -1359,8 +1459,13 @@ def attrition_table_html(
     )
 
 
-def render_attrition(attrition: pd.DataFrame, kind: str) -> None:
-    """City, Hub and date filters, then a weekly or monthly attrition table for each role."""
+def render_attrition(
+    attrition: pd.DataFrame, kind: str, shifts: pd.DataFrame | None = None
+) -> None:
+    """City, Hub and date filters, then a weekly or monthly attrition table for each role.
+
+    On the Month tab, a car cleaner task completion chart follows the trends.
+    """
     key_prefix = kind.lower()
     missing_columns = {
         "Hub Name", "City", "Role", "Period", "Start", "End", "Data Through", *ATTRITION_COUNTS
@@ -1443,6 +1548,14 @@ def render_attrition(attrition: pd.DataFrame, kind: str) -> None:
         f"Left within {drop_off_days} days",
         "New joiners",
     )
+    if kind == "Month":
+        months = (
+            attrition[["Start", "End"]].drop_duplicates().sort_values("Start").itertuples(index=False)
+        )
+        store_ids = set(attrition["Store ID"].dropna().astype(str).str.strip())
+        render_task_completion_chart(
+            month_task_completion(shifts, store_ids, [(start, end) for start, end in months])
+        )
 
 
 (
@@ -1684,7 +1797,12 @@ for attrition_kind, attrition_tab in (("Week", week_tab), ("Month", month_tab)):
         else:
             try:
                 attrition_counts = pd.read_csv(ATTRITION_CSV_PATH, dtype={"Store ID": str})
+                attrition_shifts = (
+                    pd.read_csv(SHIFTS_CSV_PATH, dtype={"Store ID": str})
+                    if attrition_kind == "Month" and SHIFTS_CSV_PATH.exists()
+                    else None
+                )
             except Exception as exc:
-                st.error(f"Could not load attrition data: {exc}")
+                st.error(f"Could not load attrition or shift data: {exc}")
             else:
-                render_attrition(attrition_counts, attrition_kind)
+                render_attrition(attrition_counts, attrition_kind, attrition_shifts)
