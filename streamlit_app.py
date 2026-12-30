@@ -797,37 +797,54 @@ def render_scheduled_shifts(
             .fillna(0)
         )
         role_shifts = role_history[shift_dates]
-        # A blackout hub had no shifts of this role scheduled that day but had
-        # some in the BLACKOUT_LOOKBACK_DAYS days ending that day. A hub with
-        # none in all of those days is not functioning and is not counted.
-        recently_active = (
-            (role_history > 0)
-            .T.rolling(BLACKOUT_LOOKBACK_DAYS, min_periods=1)
-            .max()
-            .T.astype(bool)
-        )
-        is_blackout = ((role_history == 0) & recently_active)[shift_dates]
-        blackout_hubs = is_blackout.sum()
-        hub_names = selected.loc[is_scheduled, "Hub Name"].fillna("").astype(str)
-        blackout_names = {
-            column: sorted(
-                short_hub_name(name) for name in hub_names[is_blackout[column]]
-            )
-            for column in shift_dates
-        }
         daily_sums = role_shifts.sum()
         is_fulfilled = (roles == role) & (metric_names == "FULFILLED_SHIFTS")
 
-        def by_hub(rows: pd.Series) -> pd.DataFrame:
-            frame = selected.loc[rows, ["Store ID", *shift_dates]].copy()
+        def by_hub(rows: pd.Series, dates: list[str] = shift_dates) -> pd.DataFrame:
+            frame = selected.loc[rows, ["Store ID", *dates]].copy()
             frame["Store ID"] = frame["Store ID"].astype(str).str.strip()
             return (
-                frame.set_index("Store ID")[shift_dates]
+                frame.set_index("Store ID")[dates]
                 .apply(pd.to_numeric, errors="coerce")
                 .fillna(0)
                 .groupby(level=0)
                 .sum()
             )
+
+        name_by_hub = (
+            selected.assign(**{"Store ID": selected["Store ID"].astype(str).str.strip()})
+            .drop_duplicates("Store ID")
+            .set_index("Store ID")["Hub Name"]
+            .fillna("")
+            .astype(str)
+        )
+        # A blackout hub fulfilled no shifts of this role that day but had some
+        # of this role scheduled or fulfilled in the BLACKOUT_LOOKBACK_DAYS days
+        # ending that day. A hub with none in all of those days is not
+        # functioning and is not counted. Files saved before fulfilled shifts
+        # were kept fall back to scheduled shifts.
+        scheduled_history = by_hub(is_scheduled, all_shift_dates)
+        fulfilled_history = (
+            by_hub(is_fulfilled, all_shift_dates) if is_fulfilled.any() else scheduled_history
+        )
+        history_ids = scheduled_history.index.union(fulfilled_history.index)
+        scheduled_history = scheduled_history.reindex(history_ids, fill_value=0)
+        fulfilled_history = fulfilled_history.reindex(history_ids, fill_value=0)
+        recently_active = (
+            ((scheduled_history > 0) | (fulfilled_history > 0))
+            .T.rolling(BLACKOUT_LOOKBACK_DAYS, min_periods=1)
+            .max()
+            .T.astype(bool)
+        )
+        is_blackout = ((fulfilled_history == 0) & recently_active)[shift_dates]
+        blackout_hubs = is_blackout.sum()
+        blackout_names = {
+            column: sorted(
+                short_hub_name(name_by_hub.get(store_id, store_id))
+                for store_id in history_ids[is_blackout[column].to_numpy()]
+            )
+            for column in shift_dates
+        }
 
         hub_scheduled = by_hub(is_scheduled)
         hub_fulfilled = by_hub(is_fulfilled)
@@ -853,13 +870,6 @@ def render_scheduled_shifts(
             )
         )
         # Hubs above 100% fulfillment: more shifts fulfilled than scheduled.
-        name_by_hub = (
-            selected.assign(**{"Store ID": selected["Store ID"].astype(str).str.strip()})
-            .drop_duplicates("Store ID")
-            .set_index("Store ID")["Hub Name"]
-            .fillna("")
-            .astype(str)
-        )
         is_over = hub_fulfilled > hub_scheduled
         over_names = [
             sorted(
@@ -960,8 +970,9 @@ def shift_table_html(
     """
     average_help = html.escape(
         "Daily average over the selected dates. Blackout hubs are selected hubs "
-        f"with no {role} shifts scheduled that day; hubs with none in the last "
-        f"{BLACKOUT_LOOKBACK_DAYS} days are not functioning and are left out. "
+        f"with no {role} shifts fulfilled that day; hubs with no {role} shifts "
+        f"scheduled or fulfilled in the last {BLACKOUT_LOOKBACK_DAYS} days are "
+        "not functioning and are left out. "
         "Each % here is the total over the selected dates: fulfilled over "
         "scheduled shifts, on-time or OTIF over present shifts, and tasks "
         "completed over tasks assigned, and tasks audited over tasks completed. "
